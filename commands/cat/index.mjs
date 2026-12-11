@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { download } from "./lib/download.mjs";
 import { pickFailure } from "./lib/failures.mjs";
 import { defaultSources } from "./lib/sources.mjs";
+import { politeFetch } from "./lib/retry.mjs";
 import { loadState, lockDir, saveState } from "./lib/state.mjs";
 
 export { FAILURES, pickFailure } from "./lib/failures.mjs";
@@ -24,7 +25,22 @@ const DEFAULTS = {
   batchSize: 20,
   failureRate: 0.1,
   gifShare: 0.3,
-  queries: ["funny cat", "funny kitten", "silly cat"],
+  // Searched on every source, in turn. More phrases find more, GIFs above all.
+  queries: [
+    "funny cat",
+    "funny kitten",
+    "silly cat",
+    "cute cat",
+    "cute kitten",
+    "cat gif",
+    "animated cat",
+    "cat animation",
+    "kitten playing",
+    "cat jumping",
+    "sleepy cat",
+    "cat yawning",
+    "cat in box",
+  ],
   maxImageBytes: 5 * 1024 * 1024,
   maxGifBytes: 8 * 1024 * 1024,
   keepRecent: 5,
@@ -35,16 +51,20 @@ const DEFAULTS = {
  * Opens the cat supply on a state directory (created if missing; keep it outside the repository).
  * Options: stateDir (required), batchSize (N), failureRate (0..1), gifShare (0..1), queries,
  * sources (default: the whitelist), fetch, rng, log, maxImageBytes, maxGifBytes, keepRecent,
- * userAgent.
+ * userAgent, retry (politeFetch's options: delays, maxWaitMs, sleep).
  */
 export function openCats(options) {
   const given = Object.fromEntries(Object.entries(options ?? {}).filter(([, v]) => v !== undefined));
   const o = { ...DEFAULTS, ...given };
   if (!o.stateDir) throw new Error("openCats needs a stateDir");
   if (!(o.batchSize >= 1)) throw new Error("batchSize must be at least 1");
+  if (!Array.isArray(o.queries) || o.queries.length === 0 || !o.queries.every((q) => typeof q === "string" && q.trim())) {
+    throw new Error("queries must be a non-empty list of search phrases");
+  }
   const rng = o.rng ?? Math.random;
   const log = o.log ?? ((msg, err) => console.error(`cat: ${msg}`, err ?? ""));
-  const fetchImpl = o.fetch ?? fetch;
+  // 429 and 503 answers are retried after a pause (Wikimedia rate-limits downloads).
+  const fetchImpl = politeFetch(o.fetch ?? fetch, { ...o.retry, log: (msg) => log(msg) });
   const sources =
     o.sources ?? defaultSources({ fetch: fetchImpl, userAgent: o.userAgent, token: process.env.OPENVERSE_TOKEN });
 

@@ -1,0 +1,23 @@
+[
+  "You've reached your cat limit. Your cats will reset in {eta}. Upgrade to Cat Max for 5× more cats.",
+  "Claude is purring at capacity right now. Next cat in {eta}.",
+  "Context window full of cats; please compact your cuddles.",
+  "Too many requests: the cats need a nap.",
+  "Rate limited by the Feline Throughput Council.",
+  "Patience is a virtue. Cats don't have it either.",
+  "429 Too Many Cats. Retry-After: {eta}.",
+  "Your cat quota is used up. It refills faster if you stop refreshing.",
+  "The cats are being regenerated. This usually takes {eta}.",
+  "You've hit your usage limit for cats. Your human plan resets in {eta}.",
+  "Cat tokens exhausted. Please wait while we mine more purrs.",
+  "The cat API is throttled. The cats throttled it on purpose.",
+  "This conversation has reached its maximum cat length.",
+  "Our cats are experiencing high demand. Your request is in the litter queue.",
+  "The cats are on a lunch break. It is a very long lunch.",
+  "No more cats for now. Go pet a real one; we'll wait.",
+  "Overloaded: every cat is busy sitting on a keyboard.",
+  "Cat limit reached. Even the internet needs a cat nap.",
+  "The cat cache is cold. Warming it up with a sunbeam.",
+  "Slow down, human. The cats set the pace here.",
+  "You're out of cat credits. Try begging, it works on humans."
+]

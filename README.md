@@ -9,7 +9,7 @@ publishes, and bot commands built on them.
   files. A session publishes it with `app_publish`; a permanent app is declared in the bot's
   config with `dir:` pointing at the folder.
 - `commands/`: examples of bot commands that open apps or call their routes.
-  - [`commands/cat/`](commands/cat/): `/cat`, a sticker pack of openly licensed cats (in progress).
+  - [`commands/cat/`](commands/cat/): `/cat`, a sticker pack of openly licensed cats: a code command for the command SDK.
 - `scripts/check.mjs`: the checks CI runs (manifests parse and use valid ids), next to `node --test`.
 
 See [docs/apps.md](https://github.com/zmij/teleclaude/blob/master/docs/apps.md) for the
