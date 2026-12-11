@@ -28,6 +28,24 @@ chooses the pack, its owner and the jokes; nothing here belongs to a particular 
 - **No model involved:** the cats are found, checked and sent by plain code. No AI picks them,
   draws them or describes them.
 
+## Cat isolation
+
+Cats are contagious. One `/cat` in a work topic and nobody discusses the release any more. For
+groups with topics, /cat offers **cat isolation**: the deployer names a topic, say
+"🐈 Playground", and every cat of that group goes there, wherever `/cat` was typed.
+
+- The cat (and any joke that comes with it) appears in the isolation topic as a **reply to your
+  `/cat`**, so you can see whose cat it is. Telegram shows the quote, and tapping it takes you
+  back to where you asked.
+- Nothing is posted in the topic where you typed `/cat`. Work topics stay cat-free.
+- The isolation topic is made the first time, if the bot may manage the group's topics. If it
+  can't, or the group has no topics, the cat stays where you asked for it.
+- If Telegram ever refuses the reply across topics, the cat still goes to isolation, and a small
+  `🐈 → Playground` is left where you asked so you know where to look.
+- Private chats are never isolated. A cat in a DM is a private matter.
+
+Cats in isolation are fine. They have each other.
+
 ## The Cat plan
 
 Everyone who can use the command shares one plan.
@@ -166,6 +184,7 @@ then `--key=value` args (`--failure-rate=0.05`). Paths in the file are relative 
 | `rate` (`ratePerHour`, `rateBurst`) | 10 an hour, 15 at once | The global limit; see below. In the file as `"rate": { "perHour": 10, "burst": 15 }`; as args `--rate-per-hour=10 --rate-burst=15`. |
 | `busyWaitSeconds` | 20 | How long a `/cat` waits for another one to finish before giving up with a joke. |
 | `stateDir` | the command's state directory | Where the pictures and the rotation position are kept. Absolute. |
+| `topics` | none | Optional: cat isolation. `{ "<group chat id>": "<topic name>", "*": "<topic name>" }`: in a group with topics, /cat answers in that topic, as a reply to the command, wherever it was typed. `"*"` covers every other group; private chats are never isolated. As an env or arg, the same object as JSON (`CAT_TOPICS`, `--topics=...`). Needs a teleclaude whose SDK sends stickers to a topic with `reply`; on older ones, the cats stay where they were asked for. |
 | `notifyOwner` | `false` | Optional. Also tell the bot's owner about real errors (never the on-purpose jokes): the command, who ran it where, and the error's first line, at most once per error per 30 minutes. It is one SDK call, `tc.owner.send(notice, { topic: "Errors" })`: teleclaude puts it in an **Errors** topic (made on first use) when the owner's chat has topics, and straight into the chat when it doesn't. Needs a teleclaude whose SDK has `tc.owner`. |
 
 ### What a run does
@@ -193,6 +212,12 @@ under the state directory's lock.
 
 **Errors:** the person gets a joke from `errorJokes`; the owner gets the full error in the
 command's log (`tc.log`). Nothing is swallowed.
+
+**Isolation (`topics`):** in a mapped group, everything the run says (the sticker, the jokes)
+goes out with `topic` and `reply: true`: `tc.send(joke, { topic, reply: true })` and
+`tc.stickers({ kind: "pack", op: "send", ..., topic, reply: true })`. teleclaude finds or makes the
+topic and answers the command from there. A teleclaude whose `send` refuses a reply to a topic
+gets plain replies instead.
 
 **One at a time:** a state directory belongs to one run. A second `/cat` waits up to
 `busyWaitSeconds`, then answers with a joke.
