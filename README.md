@@ -1,0 +1,41 @@
+# teleclaude examples
+
+Public examples for [teleclaude](https://github.com/zmij/teleclaude): Mini Apps that a session
+publishes, and bot commands built on them.
+
+## Layout
+
+- `apps/<id>/`: one Mini App per folder. It holds an `app.json` manifest (optional) next to its
+  files. A session publishes it with `app_publish`; a permanent app is declared in the bot's
+  config with `dir:` pointing at the folder.
+- `commands/`: examples of bot commands that open apps or call their routes.
+- `scripts/check.mjs`: the checks CI runs (manifests parse and use valid ids).
+
+See [docs/apps.md](https://github.com/zmij/teleclaude/blob/master/docs/apps.md) for the
+manifest, storage, routes and the client library.
+
+## Using an example
+
+Clone this repository next to your checkout or settings repository. Then either ask the session
+attached to your bot to publish a folder (`app_publish` with its path), or declare it as a
+permanent app in your bot's config:
+
+```yaml
+apps:
+  public-url: https://example.com/tlc
+  permanent:
+    board: { mount: /board/, dir: ~/teleclaude-examples/apps/board, title: Board, access: owner }
+```
+
+Examples are public: never put tokens, user ids or anything private in them. Keep private
+apps in your own settings repository.
+
+## Contributing
+
+Changes land through pull requests (squash-merged); commits follow
+[Conventional Commits](https://www.conventionalcommits.org/). Each example should be small,
+self-contained, and work without a build step.
+
+## Licence
+
+Apache 2.0, as teleclaude itself.
