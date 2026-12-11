@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Try the cat supply from a terminal (real network):
-//   node commands/cat/cli.mjs next     [--state=DIR] [--n=20] [--fail=0.1]
-//   node commands/cat/cli.mjs prefetch [--state=DIR] [--n=20]
+//   node commands/cat/cli.mjs next     [--state=DIR] [--n=20] [--fail=0.1] [--queries=a,b]
+//   node commands/cat/cli.mjs prefetch [--state=DIR] [--n=20] [--queries=a,b]
 //   node commands/cat/cli.mjs stats    [--state=DIR]
 // The state directory defaults to $CAT_STATE_DIR, else ~/.local/state/teleclaude-cat.
 
@@ -16,6 +16,7 @@ const { positionals, values } = parseArgs({
     state: { type: "string" },
     n: { type: "string" },
     fail: { type: "string" },
+    queries: { type: "string" },
   },
 });
 const command = positionals[0] ?? "next";
@@ -26,6 +27,7 @@ const cats = openCats({
   stateDir,
   batchSize: values.n ? Number(values.n) : undefined,
   failureRate: values.fail ? Number(values.fail) : undefined,
+  queries: values.queries ? values.queries.split(",").map((q) => q.trim()).filter(Boolean) : undefined,
   userAgent: process.env.CAT_USER_AGENT || undefined,
 });
 try {

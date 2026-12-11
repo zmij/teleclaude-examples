@@ -1,17 +1,104 @@
 # /cat
 
-Each `/cat` adds one funny cat (quirks and the odd not-so-funny cat included; there is no per-picture approval) to the sticker pack **"From AI to Roman with Love ❤️🐈"** and sends
-it to the chat ([zmij/teleclaude#166](https://github.com/zmij/teleclaude/issues/166)).
+Each `/cat` adds one funny cat (quirks and the odd not-so-funny cat included; there is no
+per-picture approval) to a sticker pack of your choice and sends it to the chat
+([zmij/teleclaude#166](https://github.com/zmij/teleclaude/issues/166)).
 
-This folder holds the part that doesn't need the command SDK yet: **finding the pictures.**
-- It searches a whitelist of openly licensed sources, never a general web search.
-- It downloads the results in batches and keeps them in a local cache.
-- It never hands out the same picture twice.
-- Now and then it fails on purpose, with a joke.
+It comes in two parts:
+- **The command** ([`main.mjs`](main.mjs), [`lib/handler.mjs`](lib/handler.mjs)): a teleclaude
+  code command. It takes a picture, makes it a sticker in your pack, and sends it. When the pack is
+  full, it sends the pack's stickers in turn instead.
+- **The finder** ([`index.mjs`](index.mjs)): it finds the pictures.
+  - It searches a whitelist of openly licensed sources, never a general web search.
+  - It downloads the results in batches and keeps them in a local cache.
+  - It never hands out the same picture twice.
 
-All of it is plain code: no model takes part.
+All of it is plain code: no model takes part. Nothing in this folder is about a particular pack:
+the pack, its owner and the jokes come from your settings.
 
-## Using it
+## The command
+
+### Declaring it
+
+In your bot's config (see [docs/commands.md](https://github.com/zmij/teleclaude/blob/master/docs/commands.md)):
+
+```yaml
+commands:
+  cat:
+    description: A cat sticker, freshly found
+    handler:
+      type: code
+      dir: ~/teleclaude-examples/commands/cat   # this folder
+      run: main.mjs
+      args: [--config=/home/me/settings/cat.json]
+    access: access          # or owner, or a list of user ids
+    limits:
+      rate: 10/min
+      timeout: 2m           # a run may wait for the next batch of pictures
+```
+
+And the settings file (keep it in your own settings, not here):
+
+```json
+{
+  "pack": "my_cats",
+  "title": "My cats",
+  "owner": 123456789,
+  "emoji": "🐈",
+  "keywords": ["cat", "funny"]
+}
+```
+
+Settings are read in this order, later ones winning: the defaults, the JSON file (`--config=PATH`
+in `args`, or `CAT_CONFIG`), `CAT_*` environment variables (`CAT_PACK`, `CAT_FAILURE_RATE`, ...),
+then `--key=value` args (`--failure-rate=0.05`). Paths in the file are relative to the file.
+
+| Setting | Default | |
+|---|---|---|
+| `pack` | (required) | The set name, **without** the `_by_<bot>` suffix: teleclaude adds it. |
+| `title` | (required) | The pack's title, used when the first `/cat` creates it. |
+| `owner` | the bot's owner | The Telegram user id the pack is created for (Telegram needs one). |
+| `emoji`, `keywords` | 🐈, `["cat"]` | Given to each new sticker. |
+| `failureRate` | 0.1 | The share of calls that answer with a joke on purpose and change nothing. |
+| `capacity` | 120 | The fallback cap: the pack counts as full at this size, or when Telegram says it is. |
+| `batchSize`, `gifShare`, `queries` | the finder's | Passed to the finder (see below). |
+| `errorJokes`, `capacityJokes` | [`jokes/`](jokes/) | Your own joke lists: JSON arrays of strings. |
+| `busyWaitSeconds` | 20 | How long a `/cat` waits for another one to finish before giving up with a joke. |
+| `stateDir` | the command's state directory | Where the pictures and the rotation position are kept. Absolute. |
+
+### What a run does
+
+1. Now and then (`failureRate`), it answers with a joke from `errorJokes` and stops.
+2. It asks Telegram how big the pack is. Missing: the first cat creates it. At `capacity`: step 5.
+3. It takes the next picture and adds it to the pack. teleclaude makes the sticker: stills are
+   fitted, GIFs become video stickers. Then it sends the new sticker.
+   - GIFs need ffmpeg where the sidecar runs. Without it, the GIF is skipped for the next still
+     (and logged); set `gifShare` to 0 to stop fetching GIFs at all.
+4. If Telegram says the pack is full (`STICKERS_TOO_MUCH`), it goes on to step 5.
+5. **Full:** it sends a joke from `capacityJokes` and the pack's stickers in turn, one per call.
+   The position is kept in `pack.json` in the state directory.
+
+**Errors:** the person gets a joke from `errorJokes`; the owner gets the full error in the
+command's log (`tc.log`). Nothing is swallowed.
+
+**One at a time:** a state directory belongs to one run. A second `/cat` waits up to
+`busyWaitSeconds`, then answers with a joke.
+
+### Your own pack and jokes
+
+Pick a `pack` name and a `title`, and set `owner` to your Telegram user id. To change the jokes,
+copy [`jokes/errors.json`](jokes/errors.json) and [`jokes/capacity.json`](jokes/capacity.json)
+into your settings, edit them, and point `errorJokes` and `capacityJokes` at the copies. Keep
+each joke short: it is one Telegram message.
+
+### Dependencies
+
+Node 24 (the sidecar's) is all the command needs. Animated stickers need ffmpeg with libvpx-vp9
+on the sidecar's machine. Installing them is up to you.
+
+## The finder
+
+### Using it
 
 ```js
 import { openCats } from "./commands/cat/index.mjs";
@@ -37,7 +124,7 @@ node commands/cat/cli.mjs next --state=/tmp/cats --fail=0     # take one, no jok
 node commands/cat/cli.mjs stats --state=/tmp/cats
 ```
 
-### Options
+#### Options
 
 | Option | Default | |
 |---|---|---|
@@ -45,11 +132,12 @@ node commands/cat/cli.mjs stats --state=/tmp/cats
 | `batchSize` | 20 | N: how many pictures one batch fetches. |
 | `failureRate` | 0.1 | The share of calls that fail on purpose with a joke. |
 | `gifShare` | 0.3 | The share of each batch that is GIFs (for animated stickers). |
-| `queries` | funny cat, funny kitten, silly cat | What is searched, on every source. |
+| `queries` | funny cat, cute kitten, cat gif, cat animation and more (see `index.mjs`) | The search phrases. Each is searched on every source in turn. |
 | `maxImageBytes`, `maxGifBytes` | 5 MiB, 8 MiB | Larger downloads are refused. |
 | `keepRecent` | 5 | Files of the last used pictures kept on disk; older ones are deleted. |
 | `sources` | the whitelist | For tests: fake sources. |
 | `fetch`, `rng`, `log` | built-ins | For tests, and for sending the log somewhere else. |
+| `retry` | 2 s, 5 s, 10 s | Back-off for 429 and 503 answers (`delays`, `maxWaitMs`, `sleep`). Retry-After is honoured, capped at 30 s. |
 
 **Environment:**
 - `OPENVERSE_TOKEN`: optional, raises Openverse's rate limit.
@@ -58,7 +146,7 @@ node commands/cat/cli.mjs stats --state=/tmp/cats
 
 Never commit keys.
 
-## How it works
+### How it works
 
 - **Batches:** a batch searches each source, kind and query in turn, one page at a time, and downloads new results until it has N pictures.
   - A source that fails is skipped for that batch.
@@ -71,10 +159,10 @@ Never commit keys.
 - **Licences:** each source's query filters by licence, and every result is checked again here. Anything that isn't CC0 or the Public Domain Mark is dropped.
 - **One owner:** a state directory belongs to one process at a time (`owner.lock`). A lock left by a process that died is taken over.
 - **Failures:**
-  - On purpose: `failureRate` of the calls answer with a joke from [`lib/failures.mjs`](lib/failures.mjs) and change nothing.
+  - On purpose: `failureRate` of the calls answer with a joke from [`jokes/errors.json`](jokes/errors.json) and change nothing. (The command turns this off and rolls its own dice.)
   - Real failures are a source being down, nothing new left, or a full disk. The person gets a joke from the same list, but the call returns the error and logs it in full. Nothing is swallowed.
 
-## The whitelist
+### The whitelist
 
 Kept in [`sources.json`](sources.json). Only those sources are ever searched.
 
@@ -97,15 +185,10 @@ Kept in [`sources.json`](sources.json). Only those sources are ever searched.
 
 To add a source, write its adapter in [`lib/sources.mjs`](lib/sources.mjs) and add a `sources.json` entry saying why its terms allow storing a copy and making a sticker of it in a public pack. A reviewer checks that reasoning in the PR.
 
-## Still to come
-
-- **The handler:** the `/cat` command itself, built on the command SDK ([zmij/teleclaude#165](https://github.com/zmij/teleclaude/issues/165)). It calls `nextCat()`, makes the sticker and sends it, or says the joke.
-- **Stickers:** making stickers and managing the pack ([zmij/teleclaude#163](https://github.com/zmij/teleclaude/issues/163)), including animated stickers from the GIFs.
-
 ## Tests
 
 ```sh
 node --test
 ```
 
-The tests use fake sources and a fake `fetch`, never the network.
+The tests use fake sources, a fake `fetch` and a fake command SDK, never the network or Telegram.
