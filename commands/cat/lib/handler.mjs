@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { openCats as defaultOpenCats } from "../index.mjs";
+import { openBucket, roughly } from "./bucket.mjs";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 
@@ -17,8 +18,13 @@ export const DEFAULTS = {
   queries: undefined, // the finder's default phrases
   capacity: 120, // Telegram's limit for a regular set; used when Telegram doesn't say first
   busyWaitSeconds: 20,
+  // A global limit (all chats and people together): `rateBurst` cats at once, refilling at
+  // `ratePerHour`. Only cats that were sent use it up; jokes don't.
+  ratePerHour: 10,
+  rateBurst: 15,
   errorJokes: join(HERE, "..", "jokes", "errors.json"),
   capacityJokes: join(HERE, "..", "jokes", "capacity.json"),
+  rateLimitJokes: join(HERE, "..", "jokes", "ratelimit.json"),
 };
 
 /** Keys the settings may hold, and how a value given as text (an arg or env) is read. */
@@ -35,10 +41,14 @@ const KEYS = {
   gifShare: Number,
   capacity: Number,
   busyWaitSeconds: Number,
+  ratePerHour: Number,
+  rateBurst: Number,
   stateDir: String,
   errorJokes: String,
   capacityJokes: String,
+  rateLimitJokes: String,
 };
+const PATHS = ["stateDir", "errorJokes", "capacityJokes", "rateLimitJokes"];
 
 /** The env names for each key: CAT_PACK, CAT_TITLE, CAT_FAILURE_RATE and so on. */
 const envName = (key) => `CAT_${key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`;
@@ -61,10 +71,20 @@ export function loadSettings({ argv = [], env = {}, invocation } = {}) {
     const file = resolve(configPath);
     const parsed = JSON.parse(readFileSync(file, "utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${file}: not a JSON object`);
-    for (const [k, v] of Object.entries(parsed)) {
+    // `"rate": { "perHour": 10, "burst": 15 }` in the file stands for ratePerHour and rateBurst.
+    const { rate, ...flat } = parsed;
+    if (rate !== undefined) {
+      if (!rate || typeof rate !== "object") throw new Error(`${file}: rate must be { "perHour": n, "burst": n }`);
+      for (const [k, v] of Object.entries(rate)) {
+        if (k === "perHour") flat.ratePerHour = v;
+        else if (k === "burst") flat.rateBurst = v;
+        else throw new Error(`${file}: unknown rate setting ${JSON.stringify(k)}`);
+      }
+    }
+    for (const [k, v] of Object.entries(flat)) {
       if (!(k in KEYS)) throw new Error(`${file}: unknown setting ${JSON.stringify(k)}`);
       s[k] = KEYS[k](v);
-      if (["stateDir", "errorJokes", "capacityJokes"].includes(k) && !isAbsolute(s[k])) {
+      if (PATHS.includes(k) && !isAbsolute(s[k])) {
         s[k] = resolve(dirname(file), s[k]);
       }
     }
@@ -91,6 +111,8 @@ function check(s) {
   if (s.owner !== undefined && !(Number.isSafeInteger(s.owner) && s.owner > 0)) throw new Error("owner must be a user id");
   if (!(s.failureRate >= 0 && s.failureRate <= 1)) throw new Error("failureRate must be between 0 and 1");
   if (!(Number.isInteger(s.capacity) && s.capacity >= 1)) throw new Error("capacity must be a positive whole number");
+  if (!(s.ratePerHour > 0)) throw new Error("ratePerHour must be more than 0");
+  if (!(Number.isInteger(s.rateBurst) && s.rateBurst >= 1)) throw new Error("rateBurst must be a positive whole number");
   if (!(s.busyWaitSeconds >= 0)) throw new Error("busyWaitSeconds must be 0 or more");
   if (!s.stateDir || !isAbsolute(s.stateDir)) throw new Error("stateDir must be an absolute path");
 }
@@ -113,6 +135,12 @@ const TAKEN = /already occupied|STICKERSET_NAME_OCCUPIED/i;
 const FULL = /STICKERS_TOO_MUCH|too many stickers/i;
 const NO_FFMPEG = /ffmpeg/i;
 const BUSY = /is in use by process/;
+
+/** A rate-limit joke with the wait: in place of `{eta}`, or added after it. */
+export function rateLimitText(joke, waitMs) {
+  const eta = roughly(waitMs);
+  return joke.includes("{eta}") ? joke.replaceAll("{eta}", eta) : `${joke} Next cat in ${eta}.`;
+}
 
 /** The handler's own small state (the rotation position), next to the finder's. */
 function packState(dir) {
@@ -189,7 +217,33 @@ export async function handleCat(tc, settings, deps = {}) {
   }
 
   try {
-    return await addOrRotate(tc, settings, cats, rng, fail);
+    // The global rate limit, read under the state directory's lock.
+    let bucket;
+    try {
+      bucket = openBucket(settings.stateDir, { perHour: settings.ratePerHour, burst: settings.rateBurst }, now);
+    } catch (e) {
+      return await fail("reading the rate limit", e);
+    }
+    const wait = bucket.waitMs();
+    if (wait > 0) {
+      let jokes;
+      try {
+        jokes = loadJokes(settings.rateLimitJokes);
+      } catch (e) {
+        return await fail("reading the rate-limit jokes", e);
+      }
+      await tc.reply(rateLimitText(pick(rng, jokes), wait));
+      return { outcome: "rate-limited", waitMs: wait };
+    }
+    const result = await addOrRotate(tc, settings, cats, rng, fail);
+    if (["added", "created", "rotated"].includes(result.outcome)) {
+      try {
+        bucket.take();
+      } catch (e) {
+        await tc.log(`/cat: saving the rate limit: ${describe(e)}`).catch(() => {});
+      }
+    }
+    return result;
   } finally {
     await cats.close().catch((e) => tc.log(`/cat: closing the finder: ${describe(e)}`).catch(() => {}));
   }

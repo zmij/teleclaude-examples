@@ -3,11 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { DEFAULTS, handleCat, loadJokes, loadSettings } from "../lib/handler.mjs";
+import { openBucket, roughly } from "../lib/bucket.mjs";
+import { DEFAULTS, handleCat, loadJokes, loadSettings, rateLimitText } from "../lib/handler.mjs";
 import { politeFetch, retryAfterMs } from "../lib/retry.mjs";
 
 const ERRORS = loadJokes(DEFAULTS.errorJokes);
 const CAPACITY = loadJokes(DEFAULTS.capacityJokes);
+const RATELIMIT = loadJokes(DEFAULTS.rateLimitJokes);
 
 // --- fakes -------------------------------------------------------------------------------
 
@@ -238,6 +240,95 @@ describe("handleCat", () => {
     };
     const r = await handleCat(tc, settings, { openCats: open, rng: noDice, sleep: async () => {} });
     assert.equal(r.outcome, "added");
+  });
+});
+
+// --- the global rate limit --------------------------------------------------------------
+
+describe("the global rate limit", () => {
+  const MIN = 60_000;
+
+  test("a burst of 15, then a joke with a rough wait, then a cat again after the refill", async () => {
+    const tc = fakeTc({ stickers: ["/a"] });
+    let t = 1_000_000;
+    const deps = (cats) => ({ openCats: fakeCats(cats).open, rng: noDice, now: () => t });
+    for (let i = 0; i < 15; i++) {
+      const r = await handleCat(tc, settings, deps([still(i)]));
+      assert.equal(r.outcome, "added", `cat ${i}`);
+    }
+    const limited = await handleCat(tc, settings, deps([still(99)]));
+    assert.equal(limited.outcome, "rate-limited");
+    assert.equal(limited.waitMs, 6 * MIN, "10 an hour: one every 6 minutes");
+    assert.equal(tc.pack.stickers.length, 16, "nothing added while limited");
+    const joke = tc.replies.at(-1);
+    assert.ok(RATELIMIT.some((j) => joke.startsWith(j.split("{eta}")[0])));
+    assert.match(joke, /~6 minutes/);
+
+    t += 3 * MIN;
+    assert.equal((await handleCat(tc, settings, deps([still(100)]))).outcome, "rate-limited");
+    assert.match(tc.replies.at(-1), /~3 minutes/);
+    t += 3 * MIN;
+    assert.equal((await handleCat(tc, settings, deps([still(101)]))).outcome, "added");
+    assert.equal((await handleCat(tc, settings, deps([still(102)]))).outcome, "rate-limited");
+  });
+
+  test("jokes don't use the bucket up; rotation sends do", async () => {
+    const tc = fakeTc({ stickers: ["/a", "/b"] });
+    const t = 5_000;
+    const s = { ...settings, rateBurst: 2, capacity: 2 };
+    const fake = await handleCat(tc, { ...s, failureRate: 1 }, { openCats: fakeCats([]).open, rng: noDice, now: () => t });
+    assert.equal(fake.outcome, "fake-failure");
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await handleCat(tc, s, { openCats: fakeCats([]).open, rng: noDice, now: () => t })).outcome, "rotated");
+    }
+    assert.equal((await handleCat(tc, s, { openCats: fakeCats([]).open, rng: noDice, now: () => t })).outcome, "rate-limited");
+  });
+
+  test("errors don't use the bucket up", async () => {
+    const tc = fakeTc({ stickers: ["/a"], fail: { add: "Telegram refused addStickerToSet: boom" } });
+    const s = { ...settings, rateBurst: 1 };
+    assert.equal((await handleCat(tc, s, { openCats: fakeCats([still(1)]).open, rng: noDice })).outcome, "error");
+    assert.equal(openBucket(dir, { perHour: 10, burst: 1 }).available(), 1);
+  });
+
+  test("the bucket is kept in the state directory across runs and restarts", () => {
+    let t = 0;
+    const b1 = openBucket(dir, { perHour: 10, burst: 15 }, () => t);
+    assert.equal(b1.available(), 15);
+    for (let i = 0; i < 15; i++) b1.take();
+    const b2 = openBucket(dir, { perHour: 10, burst: 15 }, () => t);
+    assert.equal(b2.available(), 0);
+    assert.equal(b2.waitMs(), 6 * MIN);
+    t += 60 * MIN;
+    assert.equal(openBucket(dir, { perHour: 10, burst: 15 }, () => t).available(), 10);
+    t += 600 * MIN;
+    assert.equal(openBucket(dir, { perHour: 10, burst: 15 }, () => t).available(), 15, "never above the burst");
+    writeFileSync(join(dir, "bucket.json"), "{not json");
+    assert.equal(openBucket(dir, { perHour: 10, burst: 15 }, () => t).available(), 15);
+  });
+
+  test("the wait reads roughly, in the joke or after it", () => {
+    assert.equal(roughly(30_000), "a minute");
+    assert.equal(roughly(6 * MIN), "~6 minutes");
+    assert.equal(roughly(180 * MIN), "~3 hours");
+    assert.equal(rateLimitText("Retry-After: {eta}.", 6 * MIN), "Retry-After: ~6 minutes.");
+    assert.equal(rateLimitText("The cats need a nap.", 6 * MIN), "The cats need a nap. Next cat in ~6 minutes.");
+    for (const j of RATELIMIT) assert.ok(j.length <= 150, j);
+    assert.ok(RATELIMIT.length >= 20);
+  });
+
+  test("settings: rate as an object in the file, flat keys elsewhere", () => {
+    const file = join(dir, "cat.json");
+    writeFileSync(file, JSON.stringify({ pack: "p", title: "T", rate: { perHour: 4, burst: 3 } }));
+    const s = loadSettings({ argv: [`--config=${file}`], invocation: { stateDir: "/s" } });
+    assert.equal(s.ratePerHour, 4);
+    assert.equal(s.rateBurst, 3);
+    const s2 = loadSettings({ argv: [`--config=${file}`, "--rate-burst=7"], env: { CAT_RATE_PER_HOUR: "20" }, invocation: { stateDir: "/s" } });
+    assert.equal(s2.ratePerHour, 20);
+    assert.equal(s2.rateBurst, 7);
+    writeFileSync(file, JSON.stringify({ pack: "p", title: "T", rate: { perDay: 4 } }));
+    assert.throws(() => loadSettings({ argv: [`--config=${file}`], invocation: { stateDir: "/s" } }), /unknown rate setting/);
+    assert.throws(() => loadSettings({ argv: ["--pack=p", "--title=T", "--rate-per-hour=0"], invocation: { stateDir: "/s" } }), /ratePerHour/);
   });
 });
 

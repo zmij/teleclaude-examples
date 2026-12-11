@@ -45,7 +45,8 @@ And the settings file (keep it in your own settings, not here):
   "title": "My cats",
   "owner": 123456789,
   "emoji": "🐈",
-  "keywords": ["cat", "funny"]
+  "keywords": ["cat", "funny"],
+  "rate": { "perHour": 10, "burst": 15 }
 }
 ```
 
@@ -62,21 +63,31 @@ then `--key=value` args (`--failure-rate=0.05`). Paths in the file are relative 
 | `failureRate` | 0.1 | The share of calls that answer with a joke on purpose and change nothing. |
 | `capacity` | 120 | The fallback cap: the pack counts as full at this size, or when Telegram says it is. |
 | `batchSize`, `gifShare`, `queries` | the finder's | Passed to the finder (see below). |
-| `errorJokes`, `capacityJokes` | [`jokes/`](jokes/) | Your own joke lists: JSON arrays of strings. |
+| `errorJokes`, `capacityJokes`, `rateLimitJokes` | [`jokes/`](jokes/) | Your own joke lists: JSON arrays of strings. |
+| `rate` (`ratePerHour`, `rateBurst`) | 10 an hour, 15 at once | The global limit; see below. In the file as `"rate": { "perHour": 10, "burst": 15 }`; as args `--rate-per-hour=10 --rate-burst=15`. |
 | `busyWaitSeconds` | 20 | How long a `/cat` waits for another one to finish before giving up with a joke. |
 | `stateDir` | the command's state directory | Where the pictures and the rotation position are kept. Absolute. |
 
 ### What a run does
 
 1. Now and then (`failureRate`), it answers with a joke from `errorJokes` and stops.
-2. It asks Telegram how big the pack is. Missing: the first cat creates it. At `capacity`: step 5.
-3. It takes the next picture and adds it to the pack. teleclaude makes the sticker: stills are
+2. **Rate limit:** if the global bucket is empty, it answers with a joke from `rateLimitJokes`
+   and roughly when the next cat comes ("in ~6 minutes"), and stops.
+3. It asks Telegram how big the pack is. Missing: the first cat creates it. At `capacity`: step 6.
+4. It takes the next picture and adds it to the pack. teleclaude makes the sticker: stills are
    fitted, GIFs become video stickers. Then it sends the new sticker.
    - GIFs need ffmpeg where the sidecar runs. Without it, the GIF is skipped for the next still
      (and logged); set `gifShare` to 0 to stop fetching GIFs at all.
-4. If Telegram says the pack is full (`STICKERS_TOO_MUCH`), it goes on to step 5.
-5. **Full:** it sends a joke from `capacityJokes` and the pack's stickers in turn, one per call.
+5. If Telegram says the pack is full (`STICKERS_TOO_MUCH`), it goes on to step 6.
+6. **Full:** it sends a joke from `capacityJokes` and the pack's stickers in turn, one per call.
    The position is kept in `pack.json` in the state directory.
+
+**The global rate limit** is one token bucket for the whole command: all chats and people
+together. It holds `rateBurst` cats and refills at `ratePerHour` (by default 15 at once, then one
+every 6 minutes). Only a cat that was sent uses up a token: a new sticker, or one sent in rotation
+from a full pack. Jokes (on purpose, for errors, or for the limit itself) cost nothing. The bucket
+is kept in `bucket.json` in the state directory, so it survives restarts; it is read and written
+under the state directory's lock.
 
 **Errors:** the person gets a joke from `errorJokes`; the owner gets the full error in the
 command's log (`tc.log`). Nothing is swallowed.
@@ -86,10 +97,14 @@ command's log (`tc.log`). Nothing is swallowed.
 
 ### Your own pack and jokes
 
-Pick a `pack` name and a `title`, and set `owner` to your Telegram user id. To change the jokes,
-copy [`jokes/errors.json`](jokes/errors.json) and [`jokes/capacity.json`](jokes/capacity.json)
-into your settings, edit them, and point `errorJokes` and `capacityJokes` at the copies. Keep
-each joke short: it is one Telegram message.
+Pick a `pack` name and a `title`, and set `owner` to your Telegram user id. There are three joke lists:
+- [`jokes/errors.json`](jokes/errors.json): for failures, on purpose or real.
+- [`jokes/capacity.json`](jokes/capacity.json): for a full pack.
+- [`jokes/ratelimit.json`](jokes/ratelimit.json): for the rate limit. `{eta}` in a joke becomes
+  the rough wait; a joke without it gets "Next cat in ~N minutes." added.
+
+To change them, copy them into your settings, edit them, and point `errorJokes`, `capacityJokes`
+and `rateLimitJokes` at the copies. Keep each joke short: it is one Telegram message.
 
 ### Dependencies
 
