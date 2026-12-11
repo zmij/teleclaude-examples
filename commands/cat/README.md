@@ -1,22 +1,119 @@
 # /cat
 
-Each `/cat` adds one funny cat (quirks and the odd not-so-funny cat included; there is no
-per-picture approval) to a sticker pack of your choice and sends it to the chat
-([zmij/teleclaude#166](https://github.com/zmij/teleclaude/issues/166)).
+**Cats, on demand.** Type `/cat` in a chat with your bot, and a freshly found cat arrives as a
+sticker. Each one is also added to your sticker pack, so the collection grows one cat at a time.
 
-It comes in two parts:
-- **The command** ([`main.mjs`](main.mjs), [`lib/handler.mjs`](lib/handler.mjs)): a teleclaude
-  code command. It takes a picture, makes it a sticker in your pack, and sends it. When the pack is
-  full, it sends the pack's stickers in turn instead.
-- **The finder** ([`index.mjs`](index.mjs)): it finds the pictures.
-  - It searches a whitelist of openly licensed sources, never a general web search.
-  - It downloads the results in batches and keeps them in a local cache.
-  - It never hands out the same picture twice.
+/cat is a [teleclaude](https://github.com/zmij/teleclaude) code command
+([zmij/teleclaude#166](https://github.com/zmij/teleclaude/issues/166)). The person who deploys it
+chooses the pack, its owner and the jokes; nothing here belongs to a particular pack.
 
-All of it is plain code: no model takes part. Nothing in this folder is about a particular pack:
-the pack, its owner and the jokes come from your settings.
+- [What you get](#what-you-get)
+- [The Cat plan](#the-cat-plan)
+- [Your sticker pack](#your-sticker-pack)
+- [Where the cats come from](#where-the-cats-come-from)
+- [Known quirks](#known-quirks)
+- [Service status](#service-status)
+- [Privacy](#privacy)
+- [Deploying it](#deploying-it) and [the finder](#the-finder), for the people who run it
 
-## The command
+## What you get
+
+- **One new cat per `/cat`:** a still or, where the bot's machine can make them, an animated
+  sticker. Every cat is new: none is ever handed out twice.
+- **A pack that remembers:** each cat joins your sticker pack, which you can add to Telegram and use
+  anywhere.
+- **Funny cats, as a rule:** the search asks for funny, cute, silly, sleepy and jumping cats. See
+  [Known quirks](#known-quirks) for the exceptions.
+- **No model involved:** the cats are found, checked and sent by plain code. No AI picks them,
+  draws them or describes them.
+
+## The Cat plan
+
+Everyone who can use the command shares one plan.
+
+| | Cat plan |
+|---|---|
+| Cats at once | 15 |
+| Refill | 10 cats an hour (one every 6 minutes) |
+| Shared by | the whole command: every chat and every person |
+| Jokes | unlimited, free of charge |
+| Price | none |
+
+When the plan runs out, /cat says so (with a joke) and tells you roughly when the next cat is due.
+Only cats that were sent count: a joke never uses up a cat.
+
+**Cat Max**, with five times more cats, is mentioned by /cat from time to time. It does not exist.
+Neither does any upgrade path, sales team or waiting list for it. The deployer can change the
+plan's two numbers; see [Deploying it](#deploying-it).
+
+## Your sticker pack
+
+- The first `/cat` creates the pack, with the title the deployer chose; each later one adds to it.
+- Telegram lets a pack hold 120 stickers. When yours is full, /cat does not stop: it sends the pack's
+  own stickers, one after another, each with a few words on the subject of having too many cats.
+  The place in that rotation is kept, so the reruns go round in order.
+- Removing stickers from a full pack (with any sticker tool) makes room, and new cats start
+  arriving again.
+
+## Where the cats come from
+
+Only pictures under **CC0** or the **Public Domain Mark** are used. Both allow anything, need no
+credit and let a picture become a sticker in a public pack without fine print.
+
+The cats are searched for only on a short whitelist: [Openverse](https://openverse.org) and
+[Wikimedia Commons](https://commons.wikimedia.org). Never a general web search. Every result's
+licence is checked twice: by the source's own filter, then again by /cat. Other sources were
+considered and turned down, each for a reason written down in [the whitelist](#the-whitelist)
+below. Among them are Unsplash, Pixabay, Pexels, GIPHY, Tenor and TheCatAPI.
+
+## Known quirks
+
+- **Not every cat is funny.** The sources are honest archives, not comedy clubs. Some cats are
+  merely cats.
+- **Not every cat is a cat.** Search is search. A lion, a cat-shaped object or a drawing of a cat
+  may slip through. There is no per-picture approval.
+- **Old pictures.** The public domain is full of history; some cats are older than your
+  grandparents.
+- **Animated cats need ffmpeg** on the bot's machine. Without it, /cat quietly picks a still
+  instead.
+- **The first cat of a batch can be slow:** now and then /cat fetches a fresh batch of pictures
+  before it answers.
+
+## Service status
+
+/cat fails now and then on purpose, and says so with a joke: a cat in a meeting, a catvocate's
+lawsuit, a DNS server that cannot resolve the cat. Real failures look exactly the same to the person
+who typed `/cat`. Examples are a source being down, Telegram refusing a sticker, or the disk filling
+up.
+
+The difference is on the other side: every real failure is written in full to the command's log for
+the bot's owner. Nothing is swallowed. If the jokes get suspiciously frequent, the owner has the
+details.
+
+Two `/cat`s at the same moment queue up: the second waits its turn (up to 20 seconds by default),
+and gives up with a joke if the first takes longer.
+
+## Privacy
+
+/cat keeps no data about people. It stores, in its own state directory on the bot's machine:
+- **About pictures:** which ones were used or rejected (their ids at the source, and SHA-256
+  hashes of their bytes), where each search got to, and the next batch, with each picture's
+  source, author and title.
+- **About the plan:** how many cats are left, and when that was worked out (`bucket.json`).
+- **About the pack:** the place in the rotation (`pack.json`).
+- **Picture files:** the files of the current batch and of the last few cats sent.
+
+It keeps no user ids, names, usernames, chat ids or messages. The plan is shared, so it has no need
+to know who asked. The stickers themselves live in Telegram, under the pack's owner. The
+bot also stores the chat's messages, the `/cat` itself included, under teleclaude's retention
+settings; that store belongs to teleclaude, not to /cat.
+
+---
+
+## Deploying it
+
+This part is for whoever runs the bot. Installing and maintaining the dependencies is up to
+you; teleclaude does not manage them.
 
 ### Declaring it
 
