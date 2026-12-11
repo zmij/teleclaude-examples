@@ -166,7 +166,7 @@ then `--key=value` args (`--failure-rate=0.05`). Paths in the file are relative 
 | `rate` (`ratePerHour`, `rateBurst`) | 10 an hour, 15 at once | The global limit; see below. In the file as `"rate": { "perHour": 10, "burst": 15 }`; as args `--rate-per-hour=10 --rate-burst=15`. |
 | `busyWaitSeconds` | 20 | How long a `/cat` waits for another one to finish before giving up with a joke. |
 | `stateDir` | the command's state directory | Where the pictures and the rotation position are kept. Absolute. |
-| `notifyOwner` | `false` | Optional. Also tell the bot's owner about real errors (never the on-purpose jokes): the command, who ran it where, and the error's first line, at most once per error per 30 minutes. In an owner's chat with topics they go to an **Errors** topic, made on first use; otherwise straight into the chat. Needs a teleclaude whose SDK has `owner` calls. |
+| `notifyOwner` | `false` | Optional. Also tell the bot's owner about real errors (never the on-purpose jokes): the command, who ran it where, and the error's first line, at most once per error per 30 minutes. It is one SDK call, `tc.owner.send(notice, { topic: "Errors" })`: teleclaude puts it in an **Errors** topic (made on first use) when the owner's chat has topics, and straight into the chat when it doesn't. Needs a teleclaude whose SDK has `tc.owner`. |
 
 ### What a run does
 

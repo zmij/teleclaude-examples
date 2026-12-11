@@ -1,6 +1,7 @@
 // Telling the pack's owner about real errors (never the on-purpose jokes), when `notifyOwner` is on.
-// A small showcase of the SDK's owner calls: the owner's chat with the bot may have topics or not,
-// and the notice goes to an "Errors" topic or straight into the chat accordingly.
+// One SDK call does it: `tc.owner.send(text, { topic: "Errors" })` lands in an Errors topic when the
+// owner's chat with the bot has topics, and in the chat itself when it doesn't. teleclaude works
+// out which; the result says where it went.
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,32 +28,21 @@ export function noticeText(invocation, what, error) {
 
 /**
  * Sends the notice to the owner, unless the same error was told within NOTICE_EVERY_MS (kept in
- * notices.json in the state directory). Resolves to what happened: "topic", "dm", "throttled" or
- * "unsupported" (a teleclaude without owner calls). Throws when sending fails.
+ * notices.json in the state directory). Resolves to what happened: "topic" (in the Errors topic),
+ * "chat" (no topics there), "throttled" or "unsupported" (a teleclaude without `tc.owner`).
+ * Throws when sending fails.
  */
 export async function notifyOwner(tc, stateDir, what, error, now = Date.now()) {
-  if (typeof tc.owner?.dm !== "function") return "unsupported";
+  if (typeof tc.owner?.send !== "function") return "unsupported";
   const key = `${what}: ${shortError(error)}`; // the same error, whoever ran into it
   const seen = throttle(stateDir);
   if (key in seen.state && now - seen.state[key] < NOTICE_EVERY_MS) return "throttled";
-  const text = noticeText(tc.invocation, what, error);
 
-  let where;
-  const { threaded } = await tc.owner.dm();
-  if (threaded) {
-    // The owner's chat has topics: errors get one of their own, made the first time.
-    const thread = await tc.owner.topic(TOPIC);
-    await tc.send(text, { to: "owner", ...(thread !== null && { thread }) });
-    where = "topic";
-  } else {
-    // A plain chat: the notice is just a message there.
-    await tc.send(text, { to: "owner" });
-    where = "dm";
-  }
+  const sent = await tc.owner.send(noticeText(tc.invocation, what, error), { topic: TOPIC });
 
   seen.state[key] = now;
   seen.save(now);
-  return where;
+  return sent?.thread !== undefined ? "topic" : "chat";
 }
 
 function throttle(dir) {

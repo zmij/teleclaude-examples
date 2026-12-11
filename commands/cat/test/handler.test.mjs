@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { openBucket, roughly } from "../lib/bucket.mjs";
 import { DEFAULTS, handleCat, loadJokes, loadSettings, rateLimitText } from "../lib/handler.mjs";
-import { NOTICE_EVERY_MS } from "../lib/notify.mjs";
+import { NOTICE_EVERY_MS, notifyOwner } from "../lib/notify.mjs";
 import { politeFetch, retryAfterMs } from "../lib/retry.mjs";
 
 const ERRORS = loadJokes(DEFAULTS.errorJokes);
@@ -64,23 +64,17 @@ function fakeTc({ stickers = [], exists = stickers.length > 0, limit = 120, ffmp
   return tc;
 }
 
-/** Adds the SDK's owner calls to a fake client: an owner chat with topics or without. */
+/**
+ * Adds the SDK's owner channel to a fake client, standing in for the sidecar: an owner chat with
+ * topics puts a `topic` message in it, a plain one sends to the chat and says so.
+ */
 function withOwner(tc, threaded) {
   tc.toOwner = [];
-  tc.ownerCalls = [];
   tc.owner = {
-    async dm() {
-      tc.ownerCalls.push("dm");
-      return { threaded };
+    async send(text, options) {
+      tc.toOwner.push({ text, options });
+      return threaded && options?.topic ? { messages: [9], thread: 55 } : { messages: [9], note: "the owner's chat has no topics" };
     },
-    async topic(name) {
-      tc.ownerCalls.push(`topic ${name}`);
-      return threaded ? 55 : null;
-    },
-  };
-  tc.send = async (text, options) => {
-    tc.toOwner.push({ text, options });
-    return { messages: [9] };
   };
   return tc;
 }
@@ -191,7 +185,6 @@ describe("handleCat", () => {
     const r = await handleCat(tc, settings, { openCats: fakeCats([still(1)]).open, rng: noDice });
     assert.equal(r.outcome, "error");
     assert.deepEqual(tc.toOwner, []);
-    assert.equal(tc.ownerCalls.length, 0);
   });
 
   test("with notifyOwner, a threaded owner chat gets the error in an Errors topic, once a while", async () => {
@@ -201,9 +194,8 @@ describe("handleCat", () => {
     const failing = () => withOwner(fakeTc({ stickers: ["/a"], fail: { add: "Bad Request: STICKER_PNG_DIMENSIONS\n    at stack" } }), true);
     const tc = failing();
     await run(tc);
-    assert.deepEqual(tc.ownerCalls, ["dm", "topic Errors"]);
     assert.equal(tc.toOwner.length, 1);
-    assert.deepEqual(tc.toOwner[0].options, { to: "owner", thread: 55 });
+    assert.deepEqual(tc.toOwner[0].options, { topic: "Errors" });
     assert.equal(tc.toOwner[0].text, "/cat failed: adding the sticker\nuser 7 in chat -100\nBad Request: STICKER_PNG_DIMENSIONS");
     assert.equal(tc.replies.length, 1, "the person still gets a joke");
 
@@ -221,8 +213,7 @@ describe("handleCat", () => {
     const on = { ...settings, notifyOwner: true };
     const tc = withOwner(fakeTc({ stickers: ["/a"], fail: { info: "x".repeat(500) } }), false);
     await handleCat(tc, on, { openCats: fakeCats([still(1)]).open, rng: noDice });
-    assert.deepEqual(tc.ownerCalls, ["dm"]);
-    assert.deepEqual(tc.toOwner[0].options, { to: "owner" });
+    assert.deepEqual(tc.toOwner[0].options, { topic: "Errors" }, "the same call: teleclaude picks the place");
     assert.ok(tc.toOwner[0].text.endsWith(`${"x".repeat(300)}…`));
 
     const joking = withOwner(fakeTc({ stickers: ["/a"] }), false);
@@ -232,6 +223,14 @@ describe("handleCat", () => {
 
     const old = fakeTc({ stickers: ["/a"], fail: { add: "boom" } }); // a teleclaude without owner calls
     assert.equal((await handleCat(old, on, { openCats: fakeCats([still(1)]).open, rng: noDice })).outcome, "error");
+  });
+
+  test("notifyOwner says where the notice went: the Errors topic, the plain chat, or nowhere", async () => {
+    const err = new Error("Bad Request: STICKER_PNG_DIMENSIONS");
+    assert.equal(await notifyOwner(withOwner(fakeTc(), true), dir, "adding", err, 1), "topic");
+    assert.equal(await notifyOwner(withOwner(fakeTc(), false), dir, "reading", err, 1), "chat");
+    assert.equal(await notifyOwner(withOwner(fakeTc(), false), dir, "reading", err, 2), "throttled");
+    assert.equal(await notifyOwner(fakeTc(), dir, "other", err, 1), "unsupported");
   });
 
   test("notifyOwner reads as a boolean from args and env", () => {
