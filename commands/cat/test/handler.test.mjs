@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { openBucket, roughly } from "../lib/bucket.mjs";
-import { DEFAULTS, handleCat, loadJokes, loadSettings, rateLimitText } from "../lib/handler.mjs";
+import { DEFAULTS, handleCat, loadJokes, loadSettings, rateLimitText, topicFor } from "../lib/handler.mjs";
 import { NOTICE_EVERY_MS, notifyOwner } from "../lib/notify.mjs";
 import { politeFetch, retryAfterMs } from "../lib/retry.mjs";
 
@@ -522,5 +522,100 @@ describe("politeFetch", () => {
     assert.equal(retryAfterMs("5"), 5000);
     assert.equal(retryAfterMs("Thu, 01 Jan 1970 00:00:10 GMT", 4000), 6000);
     assert.equal(retryAfterMs("soon"), undefined);
+  });
+});
+
+// --- cat isolation: answering in a topic -------------------------------------------------
+
+/**
+ * A fake client in a forum group that knows topics: `send` with a topic lands there (thread 90),
+ * sticker sends with a topic too. `oldSdk` stands in for a teleclaude without topic replies.
+ */
+function forumTc(options = {}, { oldSdk = false, refuseReply = false, type = "supergroup" } = {}) {
+  const tc = fakeTc(options);
+  tc.invocation = { ...tc.invocation, chat: { id: -100123, type }, thread: 3, message: 55 };
+  tc.topicSends = [];
+  tc.send = async (text, opts) => {
+    if (oldSdk && opts?.topic && opts?.reply) throw new Error("reply is not for messages to a topic");
+    tc.topicSends.push({ text, ...opts });
+    return { messages: [10], thread: 90, ...(refuseReply && { note: "sent without the reply: Telegram refused a reply across topics" }) };
+  };
+  const stickers = tc.stickers;
+  tc.stickers = async (action) => {
+    const got = await stickers(action);
+    if (action.op !== "send" || !action.topic || oldSdk) return got;
+    return { ...got, thread: 90, ...(refuseReply && { note: "sent without the reply: Telegram refused a reply across topics" }) };
+  };
+  return tc;
+}
+
+describe("cat isolation", () => {
+  test("topicFor: the group's own entry, else *, and never in private chats", () => {
+    const s = { topics: { "-100123": "🐈 Playground", "*": "Cats" } };
+    assert.equal(topicFor(s, { chat: { id: -100123, type: "supergroup" } }), "🐈 Playground");
+    assert.equal(topicFor(s, { chat: { id: -100999, type: "supergroup" } }), "Cats");
+    assert.equal(topicFor(s, { chat: { id: 7, type: "private" } }), undefined);
+    assert.equal(topicFor({ topics: {} }, { chat: { id: -100123, type: "group" } }), undefined);
+  });
+
+  test("reads topics from the file, an env or an arg, and checks them", () => {
+    const file = join(dir, "cat.json");
+    writeFileSync(file, JSON.stringify({ pack: "p_cats", title: "P", topics: { "-100123": "🐈 Playground" } }));
+    const inv = { stateDir: dir };
+    assert.deepEqual(loadSettings({ argv: [`--config=${file}`], invocation: inv }).topics, { "-100123": "🐈 Playground" });
+    assert.deepEqual(
+      loadSettings({ argv: [`--config=${file}`], env: { CAT_TOPICS: '{"*":"Cats"}' }, invocation: inv }).topics,
+      { "*": "Cats" },
+    );
+    assert.deepEqual(loadSettings({ argv: [`--config=${file}`, '--topics={"-1":"X"}'], invocation: inv }).topics, { "-1": "X" });
+    assert.throws(() => loadSettings({ argv: [`--config=${file}`, '--topics={"general":"X"}'], invocation: inv }), /not a chat id/);
+    assert.throws(() => loadSettings({ argv: [`--config=${file}`, '--topics={"-1":"two\\nlines"}'], invocation: inv }), /one line/);
+  });
+
+  test("sends the cat to the group's topic, as a reply to the command, and nothing where it was typed", async () => {
+    const tc = forumTc({ stickers: ["/old.webp"] });
+    settings.topics = { "-100123": "🐈 Playground" };
+    const r = await handleCat(tc, settings, { openCats: fakeCats([still(1)]).open, rng: noDice });
+    assert.equal(r.outcome, "added");
+    const send = tc.calls.find((c) => c.op === "send");
+    assert.deepEqual(send, { kind: "pack", op: "send", name: "my_cats", position: -1, topic: "🐈 Playground", reply: true });
+    assert.deepEqual(tc.replies, []);
+  });
+
+  test("jokes go to the topic too", async () => {
+    const tc = forumTc();
+    settings.topics = { "*": "🐈 Playground" };
+    settings.failureRate = 1;
+    const r = await handleCat(tc, settings, { openCats: fakeCats([]).open, rng: noDice });
+    assert.equal(r.outcome, "fake-failure");
+    assert.equal(tc.topicSends.length, 1);
+    assert.equal(tc.topicSends[0].topic, "🐈 Playground");
+    assert.equal(tc.topicSends[0].reply, true);
+    assert.ok(ERRORS.includes(tc.topicSends[0].text));
+    assert.deepEqual(tc.replies, []);
+  });
+
+  test("leaves a small pointer where it was typed when the reply could not cross topics", async () => {
+    const tc = forumTc({ stickers: ["/old.webp"] }, { refuseReply: true });
+    settings.topics = { "-100123": "🐈 Playground" };
+    await handleCat(tc, settings, { openCats: fakeCats([still(1)]).open, rng: noDice });
+    assert.deepEqual(tc.replies, ["🐈 → 🐈 Playground"]);
+  });
+
+  test("on a teleclaude without topic replies, jokes go back to plain replies", async () => {
+    const tc = forumTc({}, { oldSdk: true });
+    settings.topics = { "*": "🐈 Playground" };
+    settings.failureRate = 1;
+    await handleCat(tc, settings, { openCats: fakeCats([]).open, rng: noDice });
+    assert.equal(tc.topicSends.length, 0);
+    assert.equal(tc.replies.length, 1);
+  });
+
+  test("a private chat keeps its cats where they are", async () => {
+    const tc = forumTc({ stickers: ["/old.webp"] }, { type: "private" });
+    settings.topics = { "*": "🐈 Playground" };
+    await handleCat(tc, settings, { openCats: fakeCats([still(1)]).open, rng: noDice });
+    const send = tc.calls.find((c) => c.op === "send");
+    assert.equal(send.topic, undefined);
   });
 });

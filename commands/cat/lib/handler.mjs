@@ -28,6 +28,9 @@ export const DEFAULTS = {
   rateLimitJokes: join(HERE, "..", "jokes", "ratelimit.json"),
   // Off unless asked: tell the bot's owner about real errors (see lib/notify.mjs).
   notifyOwner: false,
+  // Cat isolation: { "<group chat id>": "<topic name>", "*": "<topic for any other group>" }.
+  // In a forum group, /cat answers there (a reply to the command), wherever it was typed.
+  topics: {},
 };
 
 /** Keys the settings may hold, and how a value given as text (an arg or env) is read. */
@@ -38,6 +41,20 @@ const bool = (v) => {
   throw new Error(`expected true or false, got ${JSON.stringify(v)}`);
 };
 const list = (v) => (Array.isArray(v) ? v.map(String) : String(v).split(",").map((s) => s.trim()).filter(Boolean));
+/** `topics`: an object (or its JSON, from an env or arg) of chat id or "*" to a topic name. */
+const topicMap = (v) => {
+  const map = typeof v === "string" ? JSON.parse(v) : v;
+  if (!map || typeof map !== "object" || Array.isArray(map)) {
+    throw new Error('topics must be an object: { "<group chat id>": "<topic name>", "*": "<topic name>" }');
+  }
+  for (const [chat, name] of Object.entries(map)) {
+    if (chat !== "*" && !/^-?\d+$/.test(chat)) throw new Error(`topics: ${JSON.stringify(chat)} is not a chat id or "*"`);
+    if (typeof name !== "string" || !name.trim() || name.length > 128 || /[\r\n]/.test(name)) {
+      throw new Error(`topics: the topic for ${chat} must be a name of 1 to 128 characters on one line`);
+    }
+  }
+  return { ...map };
+};
 const KEYS = {
   pack: String,
   title: String,
@@ -57,6 +74,7 @@ const KEYS = {
   capacityJokes: String,
   rateLimitJokes: String,
   notifyOwner: bool,
+  topics: topicMap,
 };
 const PATHS = ["stateDir", "errorJokes", "capacityJokes", "rateLimitJokes"];
 
@@ -152,6 +170,57 @@ export function rateLimitText(joke, waitMs) {
   return joke.includes("{eta}") ? joke.replaceAll("{eta}", eta) : `${joke} Next cat in ${eta}.`;
 }
 
+/**
+ * The topic /cat answers in for this run, if any: the group's own entry in `topics`, else "*".
+ * Only groups: a private chat keeps its cats where they are.
+ */
+export function topicFor(settings, invocation) {
+  const chat = invocation?.chat;
+  if (!chat || (chat.type !== "group" && chat.type !== "supergroup")) return undefined;
+  const topics = settings.topics ?? {};
+  return topics[String(chat.id)] ?? topics["*"];
+}
+
+const NO_TOPIC_REPLY = /not for messages to a topic|topic/i;
+
+/**
+ * Where /cat talks: the run's own place (tc.reply and a plain sticker send), or with a topic,
+ * that topic, answering the command's message there. Older teleclaude can't send there: the
+ * joke then goes back to the plain reply, and the sticker lands where the command was typed.
+ * When the cat landed in the topic but couldn't be a reply to the command, the person gets a
+ * small pointer where they asked, so they know where to look.
+ */
+function voice(tc, settings) {
+  const topic = topicFor(settings, tc.invocation);
+  if (topic === undefined) {
+    return {
+      topic,
+      say: (text) => tc.reply(text),
+      sticker: (pack, position) => tc.stickers({ kind: "pack", op: "send", name: pack, position }),
+    };
+  }
+  const point = async (sent) => {
+    if (sent?.thread !== undefined && /without the reply/.test(sent?.note ?? "")) {
+      await tc.reply(`🐈 → ${topic}`).catch(() => {});
+    }
+    return sent;
+  };
+  return {
+    topic,
+    async say(text) {
+      try {
+        return await point(await tc.send(text, { topic, reply: true }));
+      } catch (e) {
+        if (!NO_TOPIC_REPLY.test(e instanceof Error ? e.message : String(e))) throw e;
+        return tc.reply(text);
+      }
+    },
+    async sticker(pack, position) {
+      return point(await tc.stickers({ kind: "pack", op: "send", name: pack, position, topic, reply: true }));
+    },
+  };
+}
+
 /** The handler's own small state (the rotation position), next to the finder's. */
 function packState(dir) {
   const path = join(dir, "pack.json");
@@ -184,6 +253,7 @@ export async function handleCat(tc, settings, deps = {}) {
   const now = deps.now ?? Date.now;
 
   let errorJokes = [deps.fallbackJoke ?? "The cat is out of office. Please try again later."];
+  const out = voice(tc, settings);
   const fail = async (what, error) => {
     await tc.log(`/cat: ${what}: ${describe(error)}`).catch((e) => console.error(`/cat: log failed: ${describe(e)}`));
     if (settings.notifyOwner) {
@@ -191,7 +261,7 @@ export async function handleCat(tc, settings, deps = {}) {
         tc.log(`/cat: telling the owner failed: ${describe(e)}`).catch(() => {}),
       );
     }
-    await tc.reply(pick(rng, errorJokes)).catch((e) => console.error(`/cat: reply failed: ${describe(e)}`));
+    await out.say(pick(rng, errorJokes)).catch((e) => console.error(`/cat: reply failed: ${describe(e)}`));
     return { outcome: "error", what };
   };
 
@@ -209,7 +279,7 @@ export async function handleCat(tc, settings, deps = {}) {
 
   // Now and then, on purpose.
   if (rng() < settings.failureRate) {
-    await tc.reply(pick(rng, errorJokes));
+    await out.say(pick(rng, errorJokes));
     return { outcome: "fake-failure" };
   }
 
@@ -230,7 +300,7 @@ export async function handleCat(tc, settings, deps = {}) {
     } catch (e) {
       if (!said(e, BUSY)) return fail("opening the state directory", e);
       if (now() >= deadline) {
-        await tc.reply(pick(rng, errorJokes));
+        await out.say(pick(rng, errorJokes));
         return { outcome: "busy" };
       }
       await sleep(500);
@@ -253,10 +323,10 @@ export async function handleCat(tc, settings, deps = {}) {
       } catch (e) {
         return await fail("reading the rate-limit jokes", e);
       }
-      await tc.reply(rateLimitText(pick(rng, jokes), wait));
+      await out.say(rateLimitText(pick(rng, jokes), wait));
       return { outcome: "rate-limited", waitMs: wait };
     }
-    const result = await addOrRotate(tc, settings, cats, rng, fail);
+    const result = await addOrRotate(tc, out, settings, cats, rng, fail);
     if (["added", "created", "rotated"].includes(result.outcome)) {
       try {
         bucket.take();
@@ -270,7 +340,7 @@ export async function handleCat(tc, settings, deps = {}) {
   }
 }
 
-async function addOrRotate(tc, settings, cats, rng, fail) {
+async function addOrRotate(tc, out, settings, cats, rng, fail) {
   const pack = settings.pack;
   const own = packState(settings.stateDir);
 
@@ -284,7 +354,7 @@ async function addOrRotate(tc, settings, cats, rng, fail) {
     if (!said(e, NO_SET)) return fail("reading the pack", e);
     exists = false;
   }
-  if (exists && count >= settings.capacity) return rotate(tc, settings, own, count, rng, fail);
+  if (exists && count >= settings.capacity) return rotate(tc, out, settings, own, count, rng, fail);
 
   // Take cats until one goes in. A GIF needs ffmpeg in the sidecar; without it, try a still.
   let noVideo = false;
@@ -321,17 +391,17 @@ async function addOrRotate(tc, settings, cats, rng, fail) {
         try {
           await tc.stickers({ kind: "pack", op: "add", name: pack, sticker });
         } catch (e2) {
-          if (said(e2, FULL)) return rotate(tc, settings, own, await countOf(tc, pack), rng, fail);
+          if (said(e2, FULL)) return rotate(tc, out, settings, own, await countOf(tc, pack), rng, fail);
           return fail("adding the sticker", e2);
         }
       } else if (said(e, FULL)) {
-        return rotate(tc, settings, own, await countOf(tc, pack), rng, fail);
+        return rotate(tc, out, settings, own, await countOf(tc, pack), rng, fail);
       } else {
         return fail(exists ? "adding the sticker" : "creating the pack", e);
       }
     }
     try {
-      await tc.stickers({ kind: "pack", op: "send", name: pack, position: -1 });
+      await out.sticker(pack, -1);
     } catch (e) {
       return fail("sending the sticker", e);
     }
@@ -350,7 +420,7 @@ async function countOf(tc, pack) {
 }
 
 /** The pack is full: send one of its stickers, in turn, with a joke about having too many cats. */
-async function rotate(tc, settings, own, count, rng, fail) {
+async function rotate(tc, out, settings, own, count, rng, fail) {
   if (!(count > 0)) return fail("rotating", new Error("the pack is full but has no stickers to show"));
   let jokes;
   try {
@@ -360,8 +430,8 @@ async function rotate(tc, settings, own, count, rng, fail) {
   }
   const position = own.state.rotation % count;
   try {
-    await tc.reply(pick(rng, jokes));
-    await tc.stickers({ kind: "pack", op: "send", name: settings.pack, position });
+    await out.say(pick(rng, jokes));
+    await out.sticker(settings.pack, position);
   } catch (e) {
     return fail("sending a sticker from the full pack", e);
   }
