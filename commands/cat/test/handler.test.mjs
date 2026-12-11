@@ -140,6 +140,29 @@ describe("handleCat", () => {
     assert.deepEqual(tc.pack.stickers, ["/theirs.webp", "/cats/s1.jpg"]);
   });
 
+  test("shows choosing a sticker first, where the SDK can", async () => {
+    const tc = fakeTc({ stickers: ["/old.webp"] });
+    const order = [];
+    tc.chatAction = async (action) => order.push(`action ${action}`);
+    const stickers = tc.stickers;
+    tc.stickers = async (a) => (order.push(a.op), stickers(a));
+    const r = await handleCat(tc, settings, { openCats: fakeCats([still(1)]).open, rng: noDice });
+    assert.equal(r.outcome, "added");
+    assert.deepEqual(order, ["action choose_sticker", "info", "add", "send"]);
+  });
+
+  test("a failing chat action is only logged; an SDK without it is fine", async () => {
+    const tc = fakeTc({ stickers: ["/old.webp"] });
+    tc.chatAction = async () => {
+      throw new Error("this sidecar cannot show chat actions");
+    };
+    const r = await handleCat(tc, settings, { openCats: fakeCats([still(1)]).open, rng: noDice });
+    assert.equal(r.outcome, "added");
+    assert.ok(tc.logs.some((l) => l.includes("chat action")));
+    const plain = fakeTc({ stickers: ["/old.webp"] });
+    assert.equal((await handleCat(plain, settings, { openCats: fakeCats([still(2)]).open, rng: noDice })).outcome, "added");
+  });
+
   test("fails on purpose now and then, with a joke and nothing changed", async () => {
     const tc = fakeTc({ stickers: ["/a"] });
     const finder = fakeCats([still(1)]);

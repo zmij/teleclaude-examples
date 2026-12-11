@@ -180,6 +180,12 @@ export async function handleCat(tc, settings, deps = {}) {
     return { outcome: "error", what };
   };
 
+  // "choosing a sticker…" under the chat's title while we look. teleclaude ends it when we send
+  // anything (a joke included) or exit. Older sidecars have no chatAction: then there's no status.
+  if (typeof tc.chatAction === "function") {
+    await tc.chatAction("choose_sticker").catch((e) => tc.log(`/cat: chat action: ${describe(e)}`).catch(() => {}));
+  }
+
   try {
     errorJokes = loadJokes(settings.errorJokes);
   } catch (e) {

@@ -24,6 +24,7 @@ chooses the pack, its owner and the jokes; nothing here belongs to a particular 
   anywhere.
 - **Funny cats, as a rule:** the search asks for funny, cute, silly, sleepy and jumping cats. See
   [Known quirks](#known-quirks) for the exceptions.
+- **A cat in the making:** while it searches, the chat shows the bot *choosing a sticker*.
 - **No model involved:** the cats are found, checked and sent by plain code. No AI picks them,
   draws them or describes them.
 
@@ -167,6 +168,8 @@ then `--key=value` args (`--failure-rate=0.05`). Paths in the file are relative 
 
 ### What a run does
 
+0. It shows *choosing a sticker* in the chat (on teleclaude versions whose SDK has `chatAction`);
+   the status ends with whatever the run sends.
 1. Now and then (`failureRate`), it answers with a joke from `errorJokes` and stops.
 2. **Rate limit:** if the global bucket is empty, it answers with a joke from `rateLimitJokes`
    and roughly when the next cat comes ("in ~6 minutes"), and stops.
