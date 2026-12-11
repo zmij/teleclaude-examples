@@ -9,7 +9,8 @@ publishes, and bot commands built on them.
   files. A session publishes it with `app_publish`; a permanent app is declared in the bot's
   config with `dir:` pointing at the folder.
 - `commands/`: examples of bot commands that open apps or call their routes.
-- `scripts/check.mjs`: the checks CI runs (manifests parse and use valid ids).
+  - [`commands/cat/`](commands/cat/): `/cat`, a sticker pack of openly licensed cats (in progress).
+- `scripts/check.mjs`: the checks CI runs (manifests parse and use valid ids), next to `node --test`.
 
 See [docs/apps.md](https://github.com/zmij/teleclaude/blob/master/docs/apps.md) for the
 manifest, storage, routes and the client library.
@@ -29,6 +30,11 @@ apps:
 
 Examples are public: never put tokens, user ids or anything private in them. Keep private
 apps in your own settings repository.
+
+## Dependencies
+
+Examples may bring their own dependencies, native ones included. Installing and maintaining
+them is up to whoever runs the example; teleclaude does not manage them.
 
 ## Contributing
 

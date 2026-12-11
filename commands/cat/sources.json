@@ -1,0 +1,72 @@
+{
+  "licences": {
+    "accepted": ["cc0", "pdm"],
+    "why": "CC0 and the Public Domain Mark allow anything and need no credit. Everything else is refused for now: CC BY needs a credit with every sticker (the owner chose to avoid that for now; may be reconsidered), BY-SA would put each sticker under BY-SA, which a sticker pack can't state, and NC and ND forbid what we do."
+  },
+  "sources": [
+    {
+      "id": "openverse",
+      "name": "Openverse",
+      "api": "https://api.openverse.org/v1/images/",
+      "docs": "https://api.openverse.org/v1/",
+      "licences": ["cc0", "pdm"],
+      "kinds": ["image", "gif"],
+      "key": {
+        "required": false,
+        "env": "OPENVERSE_TOKEN",
+        "note": "Anonymous requests work with a low rate limit; a registered client's token raises it."
+      },
+      "attribution": "Not required for CC0 and PDM. The result's own attribution line is kept as metadata, as a courtesy.",
+      "terms": "Openverse indexes openly licensed media; each result carries its licence, and the licence filter is applied in the query and checked again on every result. mature=false is always set.",
+      "limits": "Anonymous: a few requests a minute and about 200 a day; one batch is a few requests."
+    },
+    {
+      "id": "wikimedia",
+      "name": "Wikimedia Commons",
+      "api": "https://commons.wikimedia.org/w/api.php",
+      "docs": "https://www.mediawiki.org/wiki/API:Imageinfo",
+      "licences": ["cc0", "pdm"],
+      "kinds": ["image", "gif"],
+      "key": {
+        "required": false,
+        "env": "CAT_USER_AGENT",
+        "note": "No key. Wikimedia asks for a descriptive User-Agent with a way to reach the operator; set CAT_USER_AGENT."
+      },
+      "attribution": "Not required for CC0 and PD. Author, licence and file page are kept as metadata, as a courtesy.",
+      "terms": "Every file states its licence in extmetadata (License, LicenseShortName); only cc0 and pd* are kept.",
+      "limits": "Be polite: one request at a time; the API asks for no hard limit at this volume."
+    }
+  ],
+  "rejected": [
+    {
+      "id": "unsplash",
+      "name": "Unsplash",
+      "reason": "The API guidelines require using the hotlinked image URLs for every use; storing a copy and uploading it to Telegram as a sticker breaks that."
+    },
+    {
+      "id": "pixabay",
+      "name": "Pixabay",
+      "reason": "Its own Content License, not CC0. It forbids distributing content on a standalone basis (substantially unchanged), and a sticker of a whole photo is close to that. The current terms could not be re-read for this change; on doubt it stays out."
+    },
+    {
+      "id": "pexels",
+      "name": "Pexels",
+      "reason": "Its own licence, not CC0. It forbids redistributing photos as they are (a sticker of a whole photo is close to that), and its terms could not be re-read for this change. On doubt it stays out."
+    },
+    {
+      "id": "giphy",
+      "name": "GIPHY",
+      "reason": "GIFs belong to their uploaders; the API terms only allow showing them through GIPHY with a \"Powered by GIPHY\" mark, not copying them into a sticker pack."
+    },
+    {
+      "id": "tenor",
+      "name": "Tenor",
+      "reason": "Same as GIPHY: no licence to copy the content, only to show it through the service."
+    },
+    {
+      "id": "thecatapi",
+      "name": "TheCatAPI",
+      "reason": "Uploaders keep their copyright and grant a licence to TheCatAPI only, not to API users."
+    }
+  ]
+}
