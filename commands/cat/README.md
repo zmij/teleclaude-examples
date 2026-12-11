@@ -1,6 +1,6 @@
 # /cat
 
-Each `/cat` adds one funny cat to the sticker pack **"From AI to Roman with Love ❤️🐈"** and sends
+Each `/cat` adds one funny cat (quirks and the odd not-so-funny cat included; there is no per-picture approval) to the sticker pack **"From AI to Roman with Love ❤️🐈"** and sends
 it to the chat ([zmij/teleclaude#166](https://github.com/zmij/teleclaude/issues/166)).
 
 This folder holds the part that doesn't need the command SDK yet: **finding the pictures.**
@@ -20,7 +20,8 @@ const cats = openCats({ stateDir: "/home/me/.local/state/teleclaude-cat" });
 const cat = await cats.nextCat();
 if (cat.ok) {
   // cat.file (a JPEG, PNG, WebP or GIF on disk), cat.kind ("image" | "gif"), cat.mime,
-  // cat.licence ("cc0" | "pdm" | "by"), cat.author, cat.landing, cat.attribution, ...
+  // cat.licence ("cc0" | "pdm"), plus cat.author, cat.landing and cat.attribution as metadata
+  // (none of the accepted licences requires a credit, so nothing has to show them).
 } else {
   // cat.joke: show it to the person.
   // cat.error: set only when something really failed; it is for the owner, and is logged too.
@@ -67,7 +68,7 @@ Never commit keys.
   - Results that failed to download are remembered and not tried again.
 - **Untrusted downloads:** only https URLs are fetched, the size is capped while the file streams, and the bytes must start like a JPEG, PNG, WebP or GIF. A server's word for the type is not enough.
   - Text from the sources (authors, titles) is reduced to plain text and shortened.
-- **Licences:** each source's query filters by licence, and every result is checked again here. Anything that isn't CC0, the Public Domain Mark or CC BY is dropped.
+- **Licences:** each source's query filters by licence, and every result is checked again here. Anything that isn't CC0 or the Public Domain Mark is dropped.
 - **One owner:** a state directory belongs to one process at a time (`owner.lock`). A lock left by a process that died is taken over.
 - **Failures:**
   - On purpose: `failureRate` of the calls answer with a joke from [`lib/failures.mjs`](lib/failures.mjs) and change nothing.
@@ -77,21 +78,20 @@ Never commit keys.
 
 Kept in [`sources.json`](sources.json). Only those sources are ever searched.
 
-**Licences accepted:**
-- CC0 and the Public Domain Mark: anything goes.
-- CC BY: copies and adaptations for any purpose, with credit. `/cat` will send each sticker's `attribution` along with it.
+**Licences accepted:** CC0 and the Public Domain Mark only. They allow anything and need no credit.
 
 **Licences refused:**
+- CC BY: it allows what we do, but needs a credit with every sticker. The owner chose to avoid licences that require attribution for now; this may be reconsidered later. The author, source page and an attribution line are still kept with each picture, so adding CC BY back would mostly be a filter change plus showing the credit.
 - BY-SA: each sticker would have to be under BY-SA, which a sticker pack can't state.
 - NC and ND: they forbid what we do.
 
 | Source | Status | Why |
 |---|---|---|
-| [Openverse](https://api.openverse.org/v1/) | ✅ | Indexes openly licensed media. Every result has a licence, and the API filters by it (`license=cc0,pdm,by`, `mature=false`). It works without a key. |
-| [Wikimedia Commons](https://www.mediawiki.org/wiki/API:Imageinfo) | ✅ | Every file states its licence in its metadata, and only CC0, PD and CC BY are kept. No key is needed. GIFs must also have "cat" in the file name, because a full-text search for "funny" finds old cartoons. |
+| [Openverse](https://api.openverse.org/v1/) | ✅ | Indexes openly licensed media. Every result has a licence, and the API filters by it (`license=cc0,pdm`, `mature=false`). It works without a key. |
+| [Wikimedia Commons](https://www.mediawiki.org/wiki/API:Imageinfo) | ✅ | Every file states its licence in its metadata, and only CC0 and PD are kept. No key is needed. GIFs must also have "cat" in the file name, because a full-text search for "funny" finds old cartoons. |
 | Unsplash | ❌ | The API guidelines require using Unsplash's own image URLs for every use, so a copy uploaded to Telegram breaks them. |
-| Pixabay | ❌ | Its licence forbids redistributing content on its own, largely unchanged, and a sticker of a whole photo is close to that. |
-| Pexels | ❌ | Its licence forbids redistributing photos as they are, and its terms page blocks scripted reading, so it couldn't be checked. It's out until someone reads the terms and decides. |
+| Pixabay | ❌ | Its own Content License, not CC0. It forbids distributing content on its own, largely unchanged, and a sticker of a whole photo is close to that. On doubt, it stays out. |
+| Pexels | ❌ | Its own licence, not CC0. It forbids redistributing photos as they are, which a sticker of a whole photo is close to. On doubt, it stays out. |
 | GIPHY, Tenor | ❌ | No licence to copy content, only to show it through their own services. |
 | TheCatAPI | ❌ | Uploaders keep their copyright and license their pictures only to TheCatAPI, not to API users. |
 
@@ -99,7 +99,7 @@ To add a source, write its adapter in [`lib/sources.mjs`](lib/sources.mjs) and a
 
 ## Still to come
 
-- **The handler:** the `/cat` command itself, built on the command SDK ([zmij/teleclaude#165](https://github.com/zmij/teleclaude/issues/165)). It calls `nextCat()`, makes the sticker and sends it with its attribution, or says the joke.
+- **The handler:** the `/cat` command itself, built on the command SDK ([zmij/teleclaude#165](https://github.com/zmij/teleclaude/issues/165)). It calls `nextCat()`, makes the sticker and sends it, or says the joke.
 - **Stickers:** making stickers and managing the pack ([zmij/teleclaude#163](https://github.com/zmij/teleclaude/issues/163)), including animated stickers from the GIFs.
 
 ## Tests

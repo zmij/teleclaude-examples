@@ -43,7 +43,7 @@ async function getJson(fetchImpl, url, headers) {
   return res.json();
 }
 
-const LICENCE_NAMES = { cc0: "CC0 1.0", pdm: "Public Domain Mark", by: "CC BY" };
+const LICENCE_NAMES = { cc0: "CC0 1.0", pdm: "Public Domain Mark" };
 
 function attributionLine({ title, author, licence, licenceUrl, landing }) {
   const who = author ? ` by ${author}` : "";
@@ -60,7 +60,7 @@ export function openverse({ fetch: fetchImpl = fetch, token, userAgent = DEFAULT
     async search({ query, kind, page, limit }) {
       const params = new URLSearchParams({
         q: query,
-        license: "cc0,pdm,by",
+        license: "cc0,pdm",
         mature: "false",
         page: String(page),
         page_size: String(Math.min(limit, 20)),

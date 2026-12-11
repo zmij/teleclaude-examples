@@ -1,7 +1,8 @@
 // Licence normalisation: every result is checked here, whatever the source's query filter said.
 
 /** The licences /cat accepts (see sources.json for why). */
-export const ACCEPTED = new Set(["cc0", "pdm", "by"]);
+// Only licences that need no attribution, for now. CC BY may come back later (see README).
+export const ACCEPTED = new Set(["cc0", "pdm"]);
 
 /**
  * Normalises a licence code from a source to one of cc0 | pdm | by | by-sa | ... or null.

@@ -4,7 +4,7 @@
 //
 //   const cats = openCats({ stateDir });
 //   const cat = await cats.nextCat();
-//   if (cat.ok) { /* cat.file, cat.kind, cat.attribution, ... */ } else { /* say cat.joke */ }
+//   if (cat.ok) { /* cat.file, cat.kind, cat.licence, ... */ } else { /* say cat.joke */ }
 //   await cats.close(); // waits for a background batch, then releases the state directory
 //
 // The person only ever sees a joke instead of an error; the error itself is in `cat.error`

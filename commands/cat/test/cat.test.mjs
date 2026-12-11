@@ -107,9 +107,9 @@ describe("licences", () => {
     assert.equal(normaliseLicence("gfdl"), null);
     assert.equal(normaliseLicence(undefined), null);
   });
-  test("accepts only cc0, pdm and by", () => {
-    for (const ok of ["cc0", "pdm", "by"]) assert.ok(isAccepted(ok));
-    for (const no of ["by-sa", "by-nc", "by-nd", "by-nc-sa", null]) assert.ok(!isAccepted(no));
+  test("accepts only cc0 and pdm: nothing that needs attribution", () => {
+    for (const ok of ["cc0", "pdm"]) assert.ok(isAccepted(ok));
+    for (const no of ["by", "by-sa", "by-nc", "by-nd", "by-nc-sa", null]) assert.ok(!isAccepted(no));
   });
 });
 
@@ -125,17 +125,18 @@ describe("openverse", () => {
           { id: "b", url: "https://x.test/b.jpg", license: "by-sa", creator: "Bob" },
           { id: "c", url: "http://x.test/c.jpg", license: "cc0" },
           { id: "d", url: "https://x.test/d.jpg", license: "cc0", creator: "Dee", title: "D" },
+          { id: "e", url: "https://x.test/e.jpg", license: "pdm", creator: "<b>Eve</b>", title: "E", attribution: '"E" by Eve is marked with Public Domain Mark 1.0.' },
         ],
       });
     };
     const res = await openverse({ fetch }).search({ query: "funny cat", kind: "image", page: 1, limit: 20 });
     assert.equal(asked.host, "api.openverse.org");
-    assert.equal(asked.searchParams.get("license"), "cc0,pdm,by");
+    assert.equal(asked.searchParams.get("license"), "cc0,pdm");
     assert.equal(asked.searchParams.get("mature"), "false");
-    assert.deepEqual(res.items.map((i) => i.id), ["openverse:a", "openverse:d"]);
-    assert.equal(res.items[0].author, "Ann");
-    assert.match(res.items[0].attribution, /CC BY 2\.0/);
-    assert.match(res.items[1].attribution, /"D" by Dee, CC0/);
+    assert.deepEqual(res.items.map((i) => i.id), ["openverse:d", "openverse:e"]);
+    assert.equal(res.items[1].author, "Eve");
+    assert.match(res.items[1].attribution, /Public Domain Mark/);
+    assert.match(res.items[0].attribution, /"D" by Dee, CC0/);
     assert.equal(res.more, true);
   });
   test("asks for GIFs by extension", async () => {
@@ -151,7 +152,7 @@ describe("openverse", () => {
 });
 
 describe("wikimedia", () => {
-  test("keeps cc0, pd and cc-by files of the asked kind; strips HTML from the artist", async () => {
+  test("keeps only cc0 and pd files of the asked kind; strips HTML from the artist", async () => {
     const page = (pageid, mime, licence, extra = {}) => ({
       pageid,
       title: `File:Cat ${pageid}.jpg`,
@@ -179,14 +180,16 @@ describe("wikimedia", () => {
             page(2, "image/jpeg", "cc-by-sa-4.0"),
             page(3, "image/gif", "cc0"),
             page(4, "image/png", "pd"),
+            page(5, "image/jpeg", "cc0"),
           ],
         },
       });
     const res = await wikimedia({ fetch }).search({ query: "funny cat", kind: "image", page: 1, limit: 20 });
-    assert.deepEqual(res.items.map((i) => i.id), ["wikimedia:1", "wikimedia:4"]);
-    assert.equal(res.items[0].url, "https://thumb.test/1");
+    assert.deepEqual(res.items.map((i) => i.id), ["wikimedia:4", "wikimedia:5"]);
+    assert.equal(res.items[0].url, "https://thumb.test/4");
     assert.equal(res.items[0].author, "Kitty & Co");
-    assert.equal(res.items[1].licence, "pdm");
+    assert.equal(res.items[0].licence, "pdm");
+    assert.equal(res.items[1].licence, "cc0");
     assert.equal(res.more, true);
     const gifs = await wikimedia({ fetch }).search({ query: "funny cat", kind: "gif", page: 1, limit: 20 });
     assert.deepEqual(gifs.items.map((i) => [i.id, i.url]), [["wikimedia:3", "https://upload.test/3"]]);
