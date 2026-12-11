@@ -89,7 +89,8 @@ up.
 
 The difference is on the other side: every real failure is written in full to the command's log for
 the bot's owner. Nothing is swallowed. If the jokes get suspiciously frequent, the owner has the
-details.
+details. Optionally (`notifyOwner`, off by default), the owner also gets a short notice in their
+chat with the bot.
 
 Two `/cat`s at the same moment queue up: the second waits its turn (up to 20 seconds by default),
 and gives up with a joke if the first takes longer.
@@ -165,6 +166,7 @@ then `--key=value` args (`--failure-rate=0.05`). Paths in the file are relative 
 | `rate` (`ratePerHour`, `rateBurst`) | 10 an hour, 15 at once | The global limit; see below. In the file as `"rate": { "perHour": 10, "burst": 15 }`; as args `--rate-per-hour=10 --rate-burst=15`. |
 | `busyWaitSeconds` | 20 | How long a `/cat` waits for another one to finish before giving up with a joke. |
 | `stateDir` | the command's state directory | Where the pictures and the rotation position are kept. Absolute. |
+| `notifyOwner` | `false` | Optional. Also tell the bot's owner about real errors (never the on-purpose jokes): the command, who ran it where, and the error's first line, at most once per error per 30 minutes. In an owner's chat with topics they go to an **Errors** topic, made on first use; otherwise straight into the chat. Needs a teleclaude whose SDK has `owner` calls. |
 
 ### What a run does
 

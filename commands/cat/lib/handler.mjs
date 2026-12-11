@@ -6,6 +6,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { openCats as defaultOpenCats } from "../index.mjs";
 import { openBucket, roughly } from "./bucket.mjs";
+import { notifyOwner } from "./notify.mjs";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 
@@ -25,9 +26,17 @@ export const DEFAULTS = {
   errorJokes: join(HERE, "..", "jokes", "errors.json"),
   capacityJokes: join(HERE, "..", "jokes", "capacity.json"),
   rateLimitJokes: join(HERE, "..", "jokes", "ratelimit.json"),
+  // Off unless asked: tell the bot's owner about real errors (see lib/notify.mjs).
+  notifyOwner: false,
 };
 
 /** Keys the settings may hold, and how a value given as text (an arg or env) is read. */
+const bool = (v) => {
+  if (typeof v === "boolean") return v;
+  if (/^(true|1|yes|on)$/i.test(String(v))) return true;
+  if (/^(false|0|no|off)$/i.test(String(v))) return false;
+  throw new Error(`expected true or false, got ${JSON.stringify(v)}`);
+};
 const list = (v) => (Array.isArray(v) ? v.map(String) : String(v).split(",").map((s) => s.trim()).filter(Boolean));
 const KEYS = {
   pack: String,
@@ -47,6 +56,7 @@ const KEYS = {
   errorJokes: String,
   capacityJokes: String,
   rateLimitJokes: String,
+  notifyOwner: bool,
 };
 const PATHS = ["stateDir", "errorJokes", "capacityJokes", "rateLimitJokes"];
 
@@ -176,6 +186,11 @@ export async function handleCat(tc, settings, deps = {}) {
   let errorJokes = [deps.fallbackJoke ?? "The cat is out of office. Please try again later."];
   const fail = async (what, error) => {
     await tc.log(`/cat: ${what}: ${describe(error)}`).catch((e) => console.error(`/cat: log failed: ${describe(e)}`));
+    if (settings.notifyOwner) {
+      await notifyOwner(tc, settings.stateDir, what, error, now()).catch((e) =>
+        tc.log(`/cat: telling the owner failed: ${describe(e)}`).catch(() => {}),
+      );
+    }
     await tc.reply(pick(rng, errorJokes)).catch((e) => console.error(`/cat: reply failed: ${describe(e)}`));
     return { outcome: "error", what };
   };

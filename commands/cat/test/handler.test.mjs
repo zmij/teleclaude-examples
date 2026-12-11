@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { openBucket, roughly } from "../lib/bucket.mjs";
 import { DEFAULTS, handleCat, loadJokes, loadSettings, rateLimitText } from "../lib/handler.mjs";
+import { NOTICE_EVERY_MS } from "../lib/notify.mjs";
 import { politeFetch, retryAfterMs } from "../lib/retry.mjs";
 
 const ERRORS = loadJokes(DEFAULTS.errorJokes);
@@ -59,6 +60,27 @@ function fakeTc({ stickers = [], exists = stickers.length > 0, limit = 120, ffmp
           throw new Error(`unexpected op ${action.op}`);
       }
     },
+  };
+  return tc;
+}
+
+/** Adds the SDK's owner calls to a fake client: an owner chat with topics or without. */
+function withOwner(tc, threaded) {
+  tc.toOwner = [];
+  tc.ownerCalls = [];
+  tc.owner = {
+    async dm() {
+      tc.ownerCalls.push("dm");
+      return { threaded };
+    },
+    async topic(name) {
+      tc.ownerCalls.push(`topic ${name}`);
+      return threaded ? 55 : null;
+    },
+  };
+  tc.send = async (text, options) => {
+    tc.toOwner.push({ text, options });
+    return { messages: [9] };
   };
   return tc;
 }
@@ -161,6 +183,65 @@ describe("handleCat", () => {
     assert.ok(tc.logs.some((l) => l.includes("chat action")));
     const plain = fakeTc({ stickers: ["/old.webp"] });
     assert.equal((await handleCat(plain, settings, { openCats: fakeCats([still(2)]).open, rng: noDice })).outcome, "added");
+  });
+
+  test("owner notices are off by default: a real error is only logged", async () => {
+    assert.equal(DEFAULTS.notifyOwner, false);
+    const tc = withOwner(fakeTc({ stickers: ["/a"], fail: { add: "STICKER_PNG_DIMENSIONS" } }), true);
+    const r = await handleCat(tc, settings, { openCats: fakeCats([still(1)]).open, rng: noDice });
+    assert.equal(r.outcome, "error");
+    assert.deepEqual(tc.toOwner, []);
+    assert.equal(tc.ownerCalls.length, 0);
+  });
+
+  test("with notifyOwner, a threaded owner chat gets the error in an Errors topic, once a while", async () => {
+    let clock = 1_000_000;
+    const on = { ...settings, notifyOwner: true };
+    const run = async (tc) => handleCat(tc, on, { openCats: fakeCats([still(1)]).open, rng: noDice, now: () => clock });
+    const failing = () => withOwner(fakeTc({ stickers: ["/a"], fail: { add: "Bad Request: STICKER_PNG_DIMENSIONS\n    at stack" } }), true);
+    const tc = failing();
+    await run(tc);
+    assert.deepEqual(tc.ownerCalls, ["dm", "topic Errors"]);
+    assert.equal(tc.toOwner.length, 1);
+    assert.deepEqual(tc.toOwner[0].options, { to: "owner", thread: 55 });
+    assert.equal(tc.toOwner[0].text, "/cat failed: adding the sticker\nuser 7 in chat -100\nBad Request: STICKER_PNG_DIMENSIONS");
+    assert.equal(tc.replies.length, 1, "the person still gets a joke");
+
+    const again = failing();
+    clock += 60_000;
+    await run(again);
+    assert.deepEqual(again.toOwner, [], "the same error is not told twice in a row");
+    const later = failing();
+    clock += NOTICE_EVERY_MS;
+    await run(later);
+    assert.equal(later.toOwner.length, 1);
+  });
+
+  test("with notifyOwner, a plain owner chat gets the error as a message, and fake failures never", async () => {
+    const on = { ...settings, notifyOwner: true };
+    const tc = withOwner(fakeTc({ stickers: ["/a"], fail: { info: "x".repeat(500) } }), false);
+    await handleCat(tc, on, { openCats: fakeCats([still(1)]).open, rng: noDice });
+    assert.deepEqual(tc.ownerCalls, ["dm"]);
+    assert.deepEqual(tc.toOwner[0].options, { to: "owner" });
+    assert.ok(tc.toOwner[0].text.endsWith(`${"x".repeat(300)}…`));
+
+    const joking = withOwner(fakeTc({ stickers: ["/a"] }), false);
+    const r = await handleCat(joking, { ...on, failureRate: 0.2 }, { openCats: fakeCats([still(1)]).open, rng: () => 0.1 });
+    assert.equal(r.outcome, "fake-failure");
+    assert.deepEqual(joking.toOwner, []);
+
+    const old = fakeTc({ stickers: ["/a"], fail: { add: "boom" } }); // a teleclaude without owner calls
+    assert.equal((await handleCat(old, on, { openCats: fakeCats([still(1)]).open, rng: noDice })).outcome, "error");
+  });
+
+  test("notifyOwner reads as a boolean from args and env", () => {
+    const base = ["--pack=p", "--title=T"];
+    const inv = { invocation: { stateDir: "/s" } };
+    assert.equal(loadSettings({ argv: base, ...inv }).notifyOwner, false);
+    assert.equal(loadSettings({ argv: [...base, "--notify-owner=true"], ...inv }).notifyOwner, true);
+    assert.equal(loadSettings({ argv: base, env: { CAT_NOTIFY_OWNER: "1" }, ...inv }).notifyOwner, true);
+    assert.equal(loadSettings({ argv: [...base, "--notify-owner=off"], env: { CAT_NOTIFY_OWNER: "1" }, ...inv }).notifyOwner, false);
+    assert.throws(() => loadSettings({ argv: [...base, "--notify-owner=maybe"], ...inv }), /true or false/);
   });
 
   test("fails on purpose now and then, with a joke and nothing changed", async () => {
