@@ -1,0 +1,8 @@
+{
+  "id": "dice",
+  "title": "Group Dice",
+  "files": ["index.html", "app.js", "style.css"],
+  "storage": {
+    "rolls": { "scope": "app", "read": "access", "write": "access", "notify": true, "max-value": "64KiB" }
+  }
+}

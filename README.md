@@ -7,7 +7,9 @@ publishes, and bot commands built on them.
 
 - `apps/<id>/`: one Mini App per folder. It holds an `app.json` manifest (optional) next to its
   files. A session publishes it with `app_publish`; a permanent app is declared in the bot's
-  config with `dir:` pointing at the folder.
+  config with `dir:` pointing at the folder. Each has a README.
+  - [`apps/hello/`](apps/hello/): who signed in and how, and a per-person visit counter: the smallest end-to-end check.
+  - [`apps/dice/`](apps/dice/): a group's shared dice log, with storage events updating every open page.
 - `commands/`: examples of bot commands that open apps or call their routes.
   - [`commands/cat/`](commands/cat/): `/cat`, a sticker pack of openly licensed cats: a code command for the command SDK.
 - `scripts/check.mjs`: the checks CI runs (manifests parse and use valid ids), next to `node --test`.
