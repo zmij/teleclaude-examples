@@ -24,6 +24,8 @@ const PREPARE_BUDGET_MS = 60_000;
 const BUSY = /is in use by process/;
 /** teleclaude without the sticker stash (before inline commands). */
 const NO_STASH = /kind must be create or pack|keeps no stashed stickers/;
+/** An answer naming a stashed sticker or photo teleclaude no longer has. */
+const LOST = /no stashed (sticker|photo)/;
 
 const describe = (e) => (e instanceof Error ? (e.stack ?? e.message) : String(e));
 const pick = (rng, list) => list[Math.floor(rng() * list.length) % list.length];
@@ -76,13 +78,34 @@ export function readyStickers(stateDir) {
   );
 }
 
-/** The `prepare` hook for the finder: stash the picture as a sticker, keep its id. */
-export function stashPrepare(tc) {
-  return async (cat) => {
-    const added = await tc.stickers({ kind: "stash", op: "add", source: { path: resolve(cat.file) } });
+/**
+ * The `prepare` hook for the finder: stash the picture, keep its id. With `inlineAs: "photo"`
+ * pictures are stashed as photos (a GIF, or a picture Telegram won't take as a photo, as a
+ * sticker); otherwise as stickers. `stashAs` says which.
+ */
+export function stashPrepare(tc, settings = {}) {
+  const add = async (cat, as) => {
+    const added = await tc.stickers({ kind: "stash", op: "add", as, source: { path: resolve(cat.file) } });
     if (typeof added?.id !== "string") throw new Error("the stash returned no id");
-    return { stash: added.id };
+    // What the stash made of it (a teleclaude without photos makes a sticker whatever is asked).
+    return { stash: added.id, stashAs: added.format === "photo" ? "photo" : "sticker" };
   };
+  return async (cat) => {
+    if (settings.inlineAs !== "photo" || cat.kind === "gif") return add(cat, "sticker");
+    try {
+      return await add(cat, "photo");
+    } catch (e) {
+      if (NO_STASH.test(e?.message ?? "")) throw e;
+      return add(cat, "sticker");
+    }
+  };
+}
+
+/** A ready cat as an inline result: its photo or sticker, with Another under it. */
+export function catResult(c) {
+  return c.stashAs === "photo"
+    ? { type: "photo", id: c.stash, stash: c.stash, buttons: [[ANOTHER]] }
+    : { type: "sticker", id: c.stash, stash: c.stash, buttons: [[ANOTHER]] };
 }
 
 /**
@@ -102,9 +125,17 @@ export async function refill(tc, settings, cats, now = Date.now) {
   // fill the command's stash.
   try {
     const listed = await tc.stickers({ kind: "stash", op: "list" });
+    const stashed = new Set((listed?.stickers ?? []).map((sticker) => sticker.id));
     const known = new Set(cats.ready().map((c) => c.stash).filter(Boolean));
-    for (const sticker of listed?.stickers ?? []) {
-      if (!known.has(sticker.id)) await tc.stickers({ kind: "stash", op: "drop", id: sticker.id }).catch(() => {});
+    for (const id of stashed) {
+      if (!known.has(id)) await tc.stickers({ kind: "stash", op: "drop", id }).catch(() => {});
+    }
+    // Cats whose sticker teleclaude no longer has (it forgets them on some upgrades): stashed
+    // again below.
+    const lost = [...known].filter((id) => !stashed.has(id));
+    if (lost.length > 0) {
+      cats.unprepare("stash", lost);
+      await log(`${lost.length} stashed cats were gone from teleclaude; stashing them again`);
     }
   } catch (e) {
     if (NO_STASH.test(e?.message ?? "")) return { stashed: 0, fetched: false, unsupported: true };
@@ -147,7 +178,7 @@ export function finderOptions(tc, settings) {
     gifShare: settings.gifShare,
     queries: settings.queries,
     failureRate: 0, // the handler rolls its own dice
-    ...(settings.inline && { prepare: stashPrepare(tc) }),
+    ...(settings.inline && { prepare: stashPrepare(tc, settings) }),
     log: (msg, err) => void tc.log(`/cat finder: ${msg}${err ? `: ${describe(err)}` : ""}`).catch(() => {}),
   };
 }
@@ -177,12 +208,16 @@ export async function handleInline(tc, settings, deps = {}) {
     results = [article("oops", "The cat is busy", pick(rng, loadJokes(settings.errorJokes)))];
   } else {
     const ready = readyStickers(settings.stateDir).slice(0, settings.inlineCount);
-    results =
-      ready.length > 0
-        ? ready.map((c) => ({ type: "sticker", id: c.stash, stash: c.stash, buttons: [[ANOTHER]] }))
-        : [article("none", "No cats ready", "No cats ready, try /cat")];
+    results = ready.length > 0 ? ready.map(catResult) : [article("none", "No cats ready", "No cats ready, try /cat")];
   }
-  await tc.inline.answer(results, { cacheTime: 0 });
+  try {
+    await tc.inline.answer(results, { cacheTime: 0 });
+  } catch (e) {
+    // A stashed cat teleclaude no longer has: say none are ready; the refill pass below stashes again.
+    if (!LOST.test(e?.message ?? "")) throw e;
+    results = [article("none", "No cats ready", "No cats ready, try again in a moment")];
+    await tc.inline.answer(results, { cacheTime: 0 });
+  }
   if (settings.inline) return { answered: results.length, refill: await refillIfFree(tc, settings, deps) };
   return { answered: 0 };
 }

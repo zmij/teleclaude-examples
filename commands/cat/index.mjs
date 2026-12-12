@@ -243,6 +243,21 @@ export function openCats(options) {
       save();
       return gone;
     },
+    /**
+     * Marks the ready cats whose `field` is one of `values` as not prepared, without that field
+     * (a stashed sticker teleclaude no longer has), so `prepareReady` prepares them again. Returns how many.
+     */
+    unprepare(field, values) {
+      const wanted = new Set(values);
+      const stale = state.ready.filter((c) => c[field] !== undefined && wanted.has(c[field]));
+      for (const c of stale) {
+        delete c[field];
+        delete c.prepared;
+        delete c.prepareFailures;
+      }
+      if (stale.length > 0) save();
+      return stale.length;
+    },
     /** Prepares ready cats that are not yet (see `prepare`), until `deadline` (ms since epoch). Returns how many. */
     async prepareReady(deadline = Number.POSITIVE_INFINITY) {
       let done = 0;

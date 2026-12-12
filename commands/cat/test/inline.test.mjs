@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 import { openCats } from "../index.mjs";
 import { openBucket } from "../lib/bucket.mjs";
 import { DEFAULTS, handleCat, loadJokes } from "../lib/handler.mjs";
-import { ANOTHER, handleInline, handleInlineChosen, readyStickers, refill, takenIds } from "../lib/inline.mjs";
+import { ANOTHER, finderOptions, handleInline, handleInlineChosen, readyStickers, refill, takenIds } from "../lib/inline.mjs";
 import { lockDir, saveState, emptyState } from "../lib/state.mjs";
 
 const ERRORS = loadJokes(DEFAULTS.errorJokes);
@@ -14,15 +14,19 @@ const ERRORS = loadJokes(DEFAULTS.errorJokes);
 // --- fakes -------------------------------------------------------------------------------
 
 /** A fake SDK client for inline runs: the answer, the log, and a sticker stash. */
-function fakeTc({ result, stashFails = false } = {}) {
+function fakeTc({ result, stashFails = false, strict = false } = {}) {
   const tc = {
     invocation: { kind: result === undefined ? "inline" : "inline-chosen", inline: { query: "", result }, user: { id: 7 } },
     answers: [],
     logs: [],
     stash: new Map(),
+    as: new Map(),
     next: 1,
     inline: {
       async answer(results, options) {
+        // strict: like teleclaude, refuse a stash id it does not have.
+        const lost = strict ? results.find((r) => r.stash !== undefined && !tc.stash.has(r.stash)) : undefined;
+        if (lost) throw new Error(`results[0].stash: no stashed ${lost.type} ${lost.stash}`);
         tc.answers.push({ results, options });
         return { results: results.length };
       },
@@ -37,7 +41,8 @@ function fakeTc({ result, stashFails = false } = {}) {
         case "add": {
           const id = `st${tc.next++}`;
           tc.stash.set(id, action.source.path);
-          return { id, format: "static", notes: [] };
+          tc.as.set(id, action.as ?? "sticker");
+          return { id, format: action.as === "photo" ? "photo" : "static", notes: [] };
         }
         case "drop":
           return { dropped: tc.stash.delete(action.id) };
@@ -64,6 +69,14 @@ function fakeFinder(ready, { fetchMore = [] } = {}) {
         for (const c of gone) ready.splice(ready.indexOf(c), 1);
         finder.used.push(...gone.map((c) => c.id));
         return gone;
+      },
+      unprepare(field, values) {
+        const stale = ready.filter((c) => c[field] !== undefined && values.includes(c[field]));
+        for (const c of stale) {
+          delete c[field];
+          delete c.prepared;
+        }
+        return stale.length;
       },
       async prepareReady() {
         let n = 0;
@@ -167,6 +180,50 @@ describe("handleInline", () => {
     const tc = fakeTc();
     await handleInline(tc, { ...settings, inline: false }, { rng: noDice });
     assert.deepEqual(tc.answers[0].results, []);
+  });
+
+  test("stashes pictures as photos and GIFs as stickers, and answers with each as stashed", async () => {
+    const gif = { id: "g1", file: "/cats/g1.gif", kind: "gif" };
+    const ready = [cat(1), gif];
+    const tc = fakeTc();
+    const finder = fakeFinder(ready);
+    const photos = finder.open(finderOptions(tc, settings));
+    await refill(tc, settings, photos);
+    await photos.close();
+    assert.deepEqual([...tc.as.values()], ["photo", "sticker"]);
+    assert.deepEqual(
+      ready.map((c) => c.stashAs),
+      ["photo", "sticker"],
+    );
+    writeReady(ready);
+    const answering = fakeTc();
+    await handleInline(answering, settings, { openCats: fakeFinder([]).open, rng: noDice });
+    assert.deepEqual(
+      answering.answers[0].results.map((r) => [r.type, r.stash]),
+      ready.map((c) => [c.stashAs, c.stash]),
+    );
+
+    const stickers = fakeTc();
+    const again = [cat(2)];
+    const asStickers = { ...settings, inlineAs: "sticker" };
+    const opened = fakeFinder(again).open(finderOptions(stickers, asStickers));
+    await refill(stickers, asStickers, opened);
+    await opened.close();
+    assert.deepEqual([...stickers.as.values()], ["sticker"]);
+    assert.equal(again[0].stashAs, "sticker");
+  });
+
+  test("a cat teleclaude lost: answers that none are ready, and the refill pass stashes it again", async () => {
+    const ready = [cat(1, "gone")];
+    writeReady(ready);
+    const tc = fakeTc({ strict: true });
+    const finder = fakeFinder(ready.map((c) => ({ ...c })));
+    const r = await handleInline(tc, settings, { openCats: finder.open, rng: noDice });
+    assert.equal(tc.answers.length, 1);
+    assert.equal(tc.answers[0].results[0].id, "none");
+    assert.equal(r.refill.stashed, 1, "stashed again");
+    assert.equal(tc.stash.size, 1);
+    assert.ok(tc.logs.some((line) => /gone from teleclaude/.test(line)));
   });
 });
 
