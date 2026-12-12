@@ -32,10 +32,12 @@ export const DEFAULTS = {
   // Cat isolation: { "<group chat id>": "<topic name>", "*": "<topic for any other group>" }.
   // In a forum group, /cat answers there (a reply to the command), wherever it was typed.
   topics: {},
-  // `@bot cat` (inline): ready cats are stashed as stickers as they are fetched, and a query
-  // shows up to `inlineCount` of them. Needs teleclaude with inline commands (see README.md).
+  // `@bot cat` (inline): ready cats are stashed as they are fetched (as photos, GIFs as stickers;
+  // all as stickers with inlineAs: "sticker"), and a query shows up to `inlineCount` of them.
+  // Needs teleclaude with inline commands (see README.md).
   inline: false,
   inlineCount: 6,
+  inlineAs: "photo",
 };
 
 /** Keys the settings may hold, and how a value given as text (an arg or env) is read. */
@@ -82,6 +84,7 @@ const KEYS = {
   topics: topicMap,
   inline: bool,
   inlineCount: Number,
+  inlineAs: String,
 };
 const PATHS = ["stateDir", "errorJokes", "capacityJokes", "rateLimitJokes"];
 
@@ -152,6 +155,7 @@ function check(s) {
   if (!(Number.isInteger(s.inlineCount) && s.inlineCount >= 1 && s.inlineCount <= 50)) {
     throw new Error("inlineCount must be a whole number from 1 to 50");
   }
+  if (!["photo", "sticker"].includes(s.inlineAs)) throw new Error("inlineAs must be photo or sticker");
   if (!s.stateDir || !isAbsolute(s.stateDir)) throw new Error("stateDir must be an absolute path");
 }
 

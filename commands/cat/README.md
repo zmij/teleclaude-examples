@@ -50,8 +50,8 @@ Cats in isolation are fine. They have each other.
 
 ## Inline cats
 
-`@your_bot cat`, typed in any chat, shows up to six cats that are ready right now, already
-stickers. Tap one and it's posted there, by you, "via @your_bot", with a **🐱 Another** button
+`@your_bot cat`, typed in any chat, shows up to six cats that are ready right now: pictures as
+photos, GIFs as (video) stickers (`"inlineAs": "sticker"` makes them all stickers). Tap one and it's posted there, by you, "via @your_bot", with a **🐱 Another** button
 that starts the next `@your_bot cat`. A posted cat leaves the cache (nobody gets it twice) and
 counts against the same rate limit as `/cat`; just looking costs nothing. These cats don't join
 the pack, so they keep coming when the pack is full.
@@ -204,8 +204,9 @@ then `--key=value` args (`--failure-rate=0.05`). Paths in the file are relative 
 | `busyWaitSeconds` | 20 | How long a `/cat` waits for another one to finish before giving up with a joke. |
 | `stateDir` | the command's state directory | Where the pictures and the rotation position are kept. Absolute. |
 | `topics` | none | Optional: cat isolation. `{ "<group chat id>": "<topic name>", "*": "<topic name>" }`: in a group with topics, /cat answers in that topic, as a reply to the command, wherever it was typed. `"*"` covers every other group; private chats are never isolated. As an env or arg, the same object as JSON (`CAT_TOPICS`, `--topics=...`). Needs a teleclaude whose SDK sends stickers to a topic with `reply`; on older ones, the cats stay where they were asked for. |
-| `inline` | `false` | Optional. Inline cats: every picture is made a sticker in teleclaude's stash as it is fetched, so `@your_bot cat` can show it at once. Needs the command's `inline:` and teleclaude's inline feedback (see above). |
+| `inline` | `false` | Optional. Inline cats: every picture is put in teleclaude's stash as it is fetched, so `@your_bot cat` can show it at once. Needs the command's `inline:` and teleclaude's inline feedback (see above). |
 | `inlineCount` | 6 | How many cats `@your_bot cat` shows (1 to 50). |
+| `inlineAs` | `photo` | How inline cats are shown: `photo` (pictures as photos, GIFs as stickers; needs a teleclaude with stashed photos, older ones make stickers anyway) or `sticker` (all as stickers). |
 | `notifyOwner` | `false` | Optional. Also tell the bot's owner about real errors (never the on-purpose jokes): the command, who ran it where, and the error's first line, at most once per error per 30 minutes. It is one SDK call, `tc.owner.send(notice, { topic: "Errors" })`: teleclaude puts it in an **Errors** topic (made on first use) when the owner's chat has topics, and straight into the chat when it doesn't. Needs a teleclaude whose SDK has `tc.owner`. |
 
 ### What a run does
@@ -244,18 +245,20 @@ gets plain replies instead.
 
 **Inline (`inline: true`):**
 
-- Every picture the finder fetches is stashed as a sticker right away (`tc.stickers({ kind:
-  "stash", op: "add" })`): teleclaude makes the sticker and keeps Telegram's file id; the cache
-  entry keeps the stash's id. Pictures cached before `inline` was on are stashed by the next
-  refill pass.
+- Every picture the finder fetches is stashed right away (`tc.stickers({ kind: "stash", op:
+  "add", as })`), as a photo (`as: "photo"`) or, for GIFs and with `inlineAs: "sticker"`, as a
+  sticker: teleclaude keeps Telegram's file id; the cache entry keeps the stash's id and what it
+  became (`stashAs`). Pictures cached before `inline` was on are stashed by the next refill pass.
 - An inline query (`kind: "inline"`) reads `state.json` without the lock and answers with
   `tc.inline.answer(...)`: the oldest `inlineCount` stashed cats, or a joke (rate limit, now and
-  then a fake failure, or none ready).
+  then a fake failure, or none ready). If teleclaude no longer has one of them, it answers "No
+  cats ready" this once and the refill pass stashes them again.
 - A posted cat (`kind: "inline-chosen"`, needs `feedback: 1`) is written to `taken.json` (under
   its own small lock), so the next query no longer shows it, and uses a token of the bucket.
 - **Refill passes** run after each inline answer, each posted cat, and each `/cat`, whatever the
   pack's state: they take posted cats out of the cache (dropping their stickers), stash what isn't
-  stashed yet, drop stashed stickers no cached cat refers to, and fetch a batch when fewer than
+  stashed yet, drop stashed stickers no cached cat refers to, stash again the cats whose sticker
+  teleclaude no longer has (it forgets them on some upgrades), and fetch a batch when fewer than
   `inlineCount` cats are ready. A pass needs the state directory; when another run holds it, the
   pass is skipped (the next one catches up).
 - A cat `/cat` takes for the pack drops its stashed sticker.
