@@ -25,6 +25,8 @@ chooses the pack, its owner and the jokes; nothing here belongs to a particular 
 - **Funny cats, as a rule:** the search asks for funny, cute, silly, sleepy and jumping cats. See
   [Known quirks](#known-quirks) for the exceptions.
 - **A cat in the making:** while it searches, the chat shows the bot *choosing a sticker*.
+- **Cats anywhere:** type `@your_bot cat` in any chat and pick one of the ready cats; it goes out
+  "via @your_bot" (with `inline` on, see [Inline cats](#inline-cats)).
 - **No model involved:** the cats are found, checked and sent by plain code. No AI picks them,
   draws them or describes them.
 
@@ -45,6 +47,17 @@ groups with topics, /cat offers **cat isolation**: the deployer names a topic, s
 - Private chats are never isolated. A cat in a DM is a private matter.
 
 Cats in isolation are fine. They have each other.
+
+## Inline cats
+
+`@your_bot cat`, typed in any chat, shows up to six cats that are ready right now, already
+stickers. Tap one and it's posted there, by you, "via @your_bot", with a **🐱 Another** button
+that starts the next `@your_bot cat`. A posted cat leaves the cache (nobody gets it twice) and
+counts against the same rate limit as `/cat`; just looking costs nothing. These cats don't join
+the pack, so they keep coming when the pack is full.
+
+When the limit is used up, the panel shows a rate-limit joke instead; when no cat is ready, "No
+cats ready, try /cat".
 
 ## The Cat plan
 
@@ -152,7 +165,13 @@ commands:
     limits:
       rate: 10/min
       timeout: 2m           # a run may wait for the next batch of pictures
+    inline: true            # optional: also @your_bot cat (needs "inline": true in the settings)
+inline:
+  feedback: 1               # so a posted cat leaves the cache
 ```
+
+Inline cats need a teleclaude with code commands answering inline (docs/inline.md there), inline
+mode on (`/inline on`), and `"inline": true` in the settings below.
 
 And the settings file (keep it in your own settings, not here):
 
@@ -185,6 +204,8 @@ then `--key=value` args (`--failure-rate=0.05`). Paths in the file are relative 
 | `busyWaitSeconds` | 20 | How long a `/cat` waits for another one to finish before giving up with a joke. |
 | `stateDir` | the command's state directory | Where the pictures and the rotation position are kept. Absolute. |
 | `topics` | none | Optional: cat isolation. `{ "<group chat id>": "<topic name>", "*": "<topic name>" }`: in a group with topics, /cat answers in that topic, as a reply to the command, wherever it was typed. `"*"` covers every other group; private chats are never isolated. As an env or arg, the same object as JSON (`CAT_TOPICS`, `--topics=...`). Needs a teleclaude whose SDK sends stickers to a topic with `reply`; on older ones, the cats stay where they were asked for. |
+| `inline` | `false` | Optional. Inline cats: every picture is made a sticker in teleclaude's stash as it is fetched, so `@your_bot cat` can show it at once. Needs the command's `inline:` and teleclaude's inline feedback (see above). |
+| `inlineCount` | 6 | How many cats `@your_bot cat` shows (1 to 50). |
 | `notifyOwner` | `false` | Optional. Also tell the bot's owner about real errors (never the on-purpose jokes): the command, who ran it where, and the error's first line, at most once per error per 30 minutes. It is one SDK call, `tc.owner.send(notice, { topic: "Errors" })`: teleclaude puts it in an **Errors** topic (made on first use) when the owner's chat has topics, and straight into the chat when it doesn't. Needs a teleclaude whose SDK has `tc.owner`. |
 
 ### What a run does
@@ -207,8 +228,7 @@ then `--key=value` args (`--failure-rate=0.05`). Paths in the file are relative 
 together. It holds `rateBurst` cats and refills at `ratePerHour` (by default 15 at once, then one
 every 6 minutes). Only a cat that was sent uses up a token: a new sticker, or one sent in rotation
 from a full pack. Jokes (on purpose, for errors, or for the limit itself) cost nothing. The bucket
-is kept in `bucket.json` in the state directory, so it survives restarts; it is read and written
-under the state directory's lock.
+is kept in `bucket.json` in the state directory, so it survives restarts.
 
 **Errors:** the person gets a joke from `errorJokes`; the owner gets the full error in the
 command's log (`tc.log`). Nothing is swallowed.
@@ -221,6 +241,26 @@ gets plain replies instead.
 
 **One at a time:** a state directory belongs to one run. A second `/cat` waits up to
 `busyWaitSeconds`, then answers with a joke.
+
+**Inline (`inline: true`):**
+
+- Every picture the finder fetches is stashed as a sticker right away (`tc.stickers({ kind:
+  "stash", op: "add" })`): teleclaude makes the sticker and keeps Telegram's file id; the cache
+  entry keeps the stash's id. Pictures cached before `inline` was on are stashed by the next
+  refill pass.
+- An inline query (`kind: "inline"`) reads `state.json` without the lock and answers with
+  `tc.inline.answer(...)`: the oldest `inlineCount` stashed cats, or a joke (rate limit, now and
+  then a fake failure, or none ready).
+- A posted cat (`kind: "inline-chosen"`, needs `feedback: 1`) is written to `taken.json` (under
+  its own small lock), so the next query no longer shows it, and uses a token of the bucket.
+- **Refill passes** run after each inline answer, each posted cat, and each `/cat`, whatever the
+  pack's state: they take posted cats out of the cache (dropping their stickers), stash what isn't
+  stashed yet, drop stashed stickers no cached cat refers to, and fetch a batch when fewer than
+  `inlineCount` cats are ready. A pass needs the state directory; when another run holds it, the
+  pass is skipped (the next one catches up).
+- A cat `/cat` takes for the pack drops its stashed sticker.
+- The bucket is now written under `bucket.lock` and re-read before each use, since inline runs use
+  cats without the state directory's lock.
 
 ### Your own pack and jokes
 
@@ -279,6 +319,7 @@ node commands/cat/cli.mjs stats --state=/tmp/cats
 | `keepRecent` | 5 | Files of the last used pictures kept on disk; older ones are deleted. |
 | `sources` | the whitelist | For tests: fake sources. |
 | `fetch`, `rng`, `log` | built-ins | For tests, and for sending the log somewhere else. |
+| `prepare` | none | An async function of a fetched picture's entry, returning fields to keep with it (the handler stashes a sticker: `{ stash }`). Run as each picture lands; `prepareReady(deadline)` runs it for the ones still waiting, `forget(field, values)` takes entries out as used. |
 | `retry` | 2 s, 5 s, 10 s | Back-off for 429 and 503 answers (`delays`, `maxWaitMs`, `sleep`). Retry-After is honoured, capped at 30 s. |
 
 **Environment:**
