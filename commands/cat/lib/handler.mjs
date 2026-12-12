@@ -6,6 +6,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { openCats as defaultOpenCats } from "../index.mjs";
 import { openBucket, roughly } from "./bucket.mjs";
+import { finderOptions, refill } from "./inline.mjs";
 import { notifyOwner } from "./notify.mjs";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
@@ -31,6 +32,10 @@ export const DEFAULTS = {
   // Cat isolation: { "<group chat id>": "<topic name>", "*": "<topic for any other group>" }.
   // In a forum group, /cat answers there (a reply to the command), wherever it was typed.
   topics: {},
+  // `@bot cat` (inline): ready cats are stashed as stickers as they are fetched, and a query
+  // shows up to `inlineCount` of them. Needs teleclaude with inline commands (see README.md).
+  inline: false,
+  inlineCount: 6,
 };
 
 /** Keys the settings may hold, and how a value given as text (an arg or env) is read. */
@@ -75,6 +80,8 @@ const KEYS = {
   rateLimitJokes: String,
   notifyOwner: bool,
   topics: topicMap,
+  inline: bool,
+  inlineCount: Number,
 };
 const PATHS = ["stateDir", "errorJokes", "capacityJokes", "rateLimitJokes"];
 
@@ -142,6 +149,9 @@ function check(s) {
   if (!(s.ratePerHour > 0)) throw new Error("ratePerHour must be more than 0");
   if (!(Number.isInteger(s.rateBurst) && s.rateBurst >= 1)) throw new Error("rateBurst must be a positive whole number");
   if (!(s.busyWaitSeconds >= 0)) throw new Error("busyWaitSeconds must be 0 or more");
+  if (!(Number.isInteger(s.inlineCount) && s.inlineCount >= 1 && s.inlineCount <= 50)) {
+    throw new Error("inlineCount must be a whole number from 1 to 50");
+  }
   if (!s.stateDir || !isAbsolute(s.stateDir)) throw new Error("stateDir must be an absolute path");
 }
 
@@ -288,14 +298,7 @@ export async function handleCat(tc, settings, deps = {}) {
   const deadline = now() + settings.busyWaitSeconds * 1000;
   for (;;) {
     try {
-      cats = openCats({
-        stateDir: settings.stateDir,
-        batchSize: settings.batchSize,
-        gifShare: settings.gifShare,
-        queries: settings.queries,
-        failureRate: 0, // the handler rolls its own dice, above
-        log: (msg, err) => void tc.log(`/cat finder: ${msg}${err ? `: ${describe(err)}` : ""}`).catch(() => {}),
-      });
+      cats = openCats(finderOptions(tc, settings));
       break;
     } catch (e) {
       if (!said(e, BUSY)) return fail("opening the state directory", e);
@@ -334,6 +337,11 @@ export async function handleCat(tc, settings, deps = {}) {
         await tc.log(`/cat: saving the rate limit: ${describe(e)}`).catch(() => {});
       }
     }
+    // Keep the inline cache filled whatever happened to the pack (a full pack rotates, and
+    // takes no new cat).
+    if (settings.inline) {
+      await refill(tc, settings, cats, now).catch((e) => tc.log(`/cat: inline refill: ${describe(e)}`).catch(() => {}));
+    }
     return result;
   } finally {
     await cats.close().catch((e) => tc.log(`/cat: closing the finder: ${describe(e)}`).catch(() => {}));
@@ -362,6 +370,10 @@ async function addOrRotate(tc, out, settings, cats, rng, fail) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const cat = await cats.nextCat();
     if (!cat.ok) return fail("finding a cat", cat.error ?? new Error("the finder had no cat"));
+    if (cat.stash) {
+      // It goes to the pack now, so it leaves the inline cache's stash.
+      await tc.stickers({ kind: "stash", op: "drop", id: cat.stash }).catch(() => {});
+    }
     if (cat.kind === "gif" && noVideo) continue;
     const sticker = { source: { path: resolve(cat.file) }, emoji: settings.emoji, keywords: settings.keywords };
     try {

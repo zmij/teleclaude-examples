@@ -7,6 +7,10 @@
 //   if (cat.ok) { /* cat.file, cat.kind, cat.licence, ... */ } else { /* say cat.joke */ }
 //   await cats.close(); // waits for a background batch, then releases the state directory
 //
+// With `prepare` (an async function of a ready cat, returning fields to keep with it), each picture
+// is prepared as it lands in the cache: /cat uses it to stash a sticker for inline answers, so a
+// query only reads what is ready. `prepareReady` prepares the ones still waiting (older caches).
+//
 // The person only ever sees a joke instead of an error; the error itself is in `cat.error`
 // and goes to `log`, for the owner.
 
@@ -51,7 +55,7 @@ const DEFAULTS = {
  * Opens the cat supply on a state directory (created if missing; keep it outside the repository).
  * Options: stateDir (required), batchSize (N), failureRate (0..1), gifShare (0..1), queries,
  * sources (default: the whitelist), fetch, rng, log, maxImageBytes, maxGifBytes, keepRecent,
- * userAgent, retry (politeFetch's options: delays, maxWaitMs, sleep).
+ * userAgent, retry (politeFetch's options: delays, maxWaitMs, sleep), prepare (see above).
  */
 export function openCats(options) {
   const given = Object.fromEntries(Object.entries(options ?? {}).filter(([, v]) => v !== undefined));
@@ -130,8 +134,10 @@ export function openCats(options) {
             const file = join(o.stateDir, "files", `${d.sha256}.${d.ext}`);
             writeFileSync(file, d.bytes, { mode: 0o600 });
             state.hashes[d.sha256] = c.id;
-            state.ready.push({ ...c, file, mime: d.mime, sha256: d.sha256 });
+            const entry = { ...c, file, mime: d.mime, sha256: d.sha256 };
+            state.ready.push(entry);
             added += 1;
+            await prepareOne(entry);
           } catch (err) {
             state.rejected[c.id] = String(err?.message ?? err);
             log(`skipped ${c.id}: ${err?.message ?? err}`);
@@ -165,6 +171,23 @@ export function openCats(options) {
     return filling;
   }
 
+  /** Prepares one ready cat (see `prepare`); a failure is logged and tried again later, 3 times at most. */
+  async function prepareOne(entry) {
+    if (!o.prepare || entry.prepared || (entry.prepareFailures ?? 0) >= 3) return false;
+    try {
+      const fields = await o.prepare(entry);
+      Object.assign(entry, fields ?? {}, { prepared: true });
+      delete entry.prepareFailures;
+      return true;
+    } catch (err) {
+      entry.prepareFailures = (entry.prepareFailures ?? 0) + 1;
+      log(`preparing ${entry.id} failed`, err);
+      return false;
+    } finally {
+      save();
+    }
+  }
+
   function forgetOldFiles() {
     while (state.recent.length > o.keepRecent) {
       const old = state.recent.shift();
@@ -185,8 +208,8 @@ export function openCats(options) {
     save();
     // 0.9·N used from the batch (0.1·N or less left): fetch the next one in the background.
     if (state.ready.length <= Math.floor(o.batchSize * 0.1)) void startFill().catch(() => {});
-    const { file, kind, mime, licence, licenceUrl, author, source, landing, title, attribution, id, sha256 } = cat;
-    return { ok: true, id, file, kind, mime, sha256, licence, licenceUrl, author, source, landing, title, attribution };
+    const { file, kind, mime, licence, licenceUrl, author, source, landing, title, attribution, id, sha256, stash } = cat;
+    return { ok: true, id, file, kind, mime, sha256, licence, licenceUrl, author, source, landing, title, attribution, stash };
   }
 
   return {
@@ -201,6 +224,34 @@ export function openCats(options) {
     },
     /** Starts a batch now (if none is running) and waits for it. */
     prefetch: () => startFill(),
+    /** The ready cats (copies), oldest first. */
+    ready: () => state.ready.map((c) => ({ ...c })),
+    /**
+     * Takes the ready cats whose `field` is one of `values` out of the cache, as used (an inline
+     * sticker someone posted). Returns them.
+     */
+    forget(field, values) {
+      const wanted = new Set(values);
+      const gone = state.ready.filter((c) => c[field] !== undefined && wanted.has(c[field]));
+      if (gone.length === 0) return [];
+      state.ready = state.ready.filter((c) => !gone.includes(c));
+      for (const c of gone) {
+        state.used[c.id] = new Date().toISOString();
+        state.recent.push(c.file);
+      }
+      forgetOldFiles();
+      save();
+      return gone;
+    },
+    /** Prepares ready cats that are not yet (see `prepare`), until `deadline` (ms since epoch). Returns how many. */
+    async prepareReady(deadline = Number.POSITIVE_INFINITY) {
+      let done = 0;
+      for (const entry of [...state.ready]) {
+        if (Date.now() >= deadline) break;
+        if (state.ready.includes(entry) && (await prepareOne(entry))) done += 1;
+      }
+      return done;
+    },
     /** Counts, for the owner. */
     stats() {
       return {

@@ -5,23 +5,51 @@
 
 import { pathToFileURL } from "node:url";
 import { handleCat, loadSettings } from "./lib/handler.mjs";
+import { handleInline, handleInlineChosen } from "./lib/inline.mjs";
 
 const sdk = process.env.TELECLAUDE_SDK;
 if (!sdk) {
   console.error("/cat: TELECLAUDE_SDK is not set: run this as a teleclaude command");
   process.exit(2);
 }
-const { run } = await import(sdk.startsWith("file:") ? sdk : pathToFileURL(sdk).href);
+const sdkModule = await import(sdk.startsWith("file:") ? sdk : pathToFileURL(sdk).href);
 
-await run(async (tc) => {
-  let settings;
+/** Reads the settings, or tells the owner (log) and returns undefined. */
+async function settingsFor(tc) {
   try {
-    settings = loadSettings({ argv: process.argv.slice(2), env: process.env, invocation: tc.invocation });
+    return loadSettings({ argv: process.argv.slice(2), env: process.env, invocation: tc.invocation });
   } catch (e) {
-    // A setup mistake: the owner reads why in the log, the person gets a cat-shaped apology.
     await tc.log(`/cat: bad settings: ${e?.message ?? e}`);
+    return undefined;
+  }
+}
+
+const command = async (tc) => {
+  const settings = await settingsFor(tc);
+  if (settings === undefined) {
+    // A setup mistake: the owner reads why in the log, the person gets a cat-shaped apology.
     await tc.reply("The cat is still being set up. Please try again later.");
     return;
   }
   await handleCat(tc, settings);
-});
+};
+
+const handlers = {
+  command,
+  // `@bot cat` and its posted results (teleclaude with inline commands; see README.md).
+  inline: async (tc) => {
+    const settings = await settingsFor(tc);
+    if (settings === undefined) {
+      await tc.inline.answer([]);
+      return;
+    }
+    await handleInline(tc, settings);
+  },
+  inlineChosen: async (tc) => {
+    const settings = await settingsFor(tc);
+    if (settings !== undefined) await handleInlineChosen(tc, settings);
+  },
+};
+
+// Older SDKs take one function (and never run this for inline queries).
+await sdkModule.run(typeof sdkModule.dispatch === "function" ? handlers : command);

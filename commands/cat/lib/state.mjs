@@ -43,7 +43,11 @@ function alive(pid) {
 /** Takes the directory's owner lock; a lock left by a dead process is taken over. Returns a release function. */
 export function lockDir(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, "owner.lock");
+  return lockFile(join(dir, "owner.lock"), `state directory ${dir}`);
+}
+
+/** Takes a pid lock file (taken over from a dead process); throws "... is in use by process N" when held. */
+export function lockFile(path, what = path) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(path, "wx", 0o600);
@@ -52,12 +56,40 @@ export function lockDir(dir) {
       return () => rmSync(path, { force: true });
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      const pid = Number(readFileSync(path, "utf8"));
+      let pid = 0;
+      try {
+        pid = Number(readFileSync(path, "utf8"));
+      } catch {
+        // Gone meanwhile: try again.
+      }
       if (pid && alive(pid)) {
-        throw new Error(`state directory ${dir} is in use by process ${pid}`);
+        throw new Error(`${what} is in use by process ${pid}`);
       }
       rmSync(path, { force: true });
     }
   }
-  throw new Error(`could not lock ${dir}`);
+  throw new Error(`could not lock ${path}`);
+}
+
+/**
+ * Runs `fn` holding a small lock file (for short updates of one file shared by runs), waiting up
+ * to `waitMs` for it. Synchronous: the critical sections are a read and a write.
+ */
+export function withLock(path, fn, waitMs = 3000) {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    let release;
+    try {
+      release = lockFile(path);
+    } catch (e) {
+      if (!/is in use by process/.test(e?.message ?? "") || Date.now() >= until) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      continue;
+    }
+    try {
+      return fn();
+    } finally {
+      release();
+    }
+  }
 }
