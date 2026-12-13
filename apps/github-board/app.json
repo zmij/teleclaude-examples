@@ -1,0 +1,31 @@
+{
+  "id": "github-board",
+  "title": "GitHub board",
+  "entry": "index.html",
+  "files": [
+    "index.html",
+    "app.js",
+    "style.css",
+    "config.json"
+  ],
+  "routes": {
+    "github": {
+      "handler": {
+        "type": "github",
+        "repo": "owner/repo"
+      }
+    },
+    "gh-user": {
+      "handler": {
+        "type": "github-user",
+        "repo": "owner/repo",
+        "notify": "owner"
+      }
+    }
+  },
+  "csp": {
+    "img": [
+      "https://avatars.githubusercontent.com"
+    ]
+  }
+}
