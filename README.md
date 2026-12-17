@@ -13,6 +13,8 @@ publishes, and bot commands built on them.
   - [`apps/github-board/`](apps/github-board/): a repository's pull requests and issues through a github route, with GitHub sign-in and Approve.
 - `commands/`: examples of bot commands that open apps or call their routes.
   - [`commands/cat/`](commands/cat/): `/cat`, a sticker pack of openly licensed cats: a code command for the command SDK.
+- `jobs/`: examples of [scheduled jobs](https://github.com/zmij/teleclaude/blob/master/docs/jobs.md), run by the switchboard on a schedule.
+  - [`jobs/sticker-reply/`](jobs/sticker-reply/): a random sticker from a pack, as a reply to one message, with a mention once it's gone.
 - `scripts/check.mjs`: the checks CI runs (manifests parse and use valid ids), next to `node --test`.
 
 See [docs/apps.md](https://github.com/zmij/teleclaude/blob/master/docs/apps.md) for the
