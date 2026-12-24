@@ -58,7 +58,10 @@ const REPO =
   typeof config.repo === "string" && /^[\w.-]+\/[\w.-]+$/.test(config.repo) && config.repo !== "owner/repo"
     ? config.repo
     : undefined;
-const PAGES = Number.isInteger(config.pages) && config.pages > 0 && config.pages <= 5 ? config.pages : 3;
+// Closed items load a page at a time as the list scrolls (config.json's "pageSize", 1-100); open
+// ones load in full, since there are few of them.
+const PAGE_SIZE =
+  Number.isInteger(config.pageSize) && config.pageSize > 0 && config.pageSize <= 100 ? config.pageSize : 30;
 // The app route that reads REPO through the bot's token (app.json's `github` route, whose repo must
 // be the same as config.json's).
 const ROUTE = typeof config.route === "string" && /^[a-z0-9-]+$/.test(config.route) ? config.route : undefined;
@@ -116,7 +119,7 @@ async function refreshAccount() {
     return;
   }
   box.hidden = false;
-  if (data.pulls) render();
+  if (data.pulls.open) render();
   if (!me.signedIn) {
     box.replaceChildren(signInButton());
     return;
@@ -180,10 +183,10 @@ function setupProblem() {
 }
 
 // One page through the bot's github route.
-async function viaRoute(kind, page) {
+async function viaRoute(kind, state, page, perPage) {
   try {
     return await app.api.call(ROUTE, undefined, {
-      path: `${kind}?state=all&sort=updated&direction=desc&per_page=100&page=${page}`,
+      path: `${kind}?state=${state}&sort=updated&direction=desc&per_page=${perPage}&page=${page}`,
     });
   } catch (e) {
     if (e?.code === "rate_limited") {
@@ -193,14 +196,26 @@ async function viaRoute(kind, page) {
   }
 }
 
-async function fetchAll(kind) {
+// The issues endpoint lists pull requests too; the Issues tab leaves them out.
+const only = (kind, items) => (kind === "issues" ? items.filter((i) => !i.pull_request) : items);
+
+// Every open item of a kind (pages of 100 until a short one).
+async function fetchOpen(kind) {
   const items = [];
-  for (let page = 1; page <= PAGES; page++) {
-    const batch = await viaRoute(kind, page);
-    items.push(...batch);
-    if (batch.length < 100) break;
+  for (let page = 1; ; page++) {
+    const batch = await viaRoute(kind, "open", page, 100);
+    items.push(...only(kind, batch));
+    if (batch.length < 100) return items;
   }
-  return items;
+}
+
+// The next page of a tab's closed items.
+async function fetchClosed(kind) {
+  const d = data[kind];
+  const batch = await viaRoute(kind, "closed", d.closedPage + 1, PAGE_SIZE);
+  d.closedPage++;
+  d.closed.push(...only(kind, batch));
+  if (batch.length < PAGE_SIZE) d.closedDone = true;
 }
 
 const ago = (iso) => {
@@ -301,8 +316,12 @@ async function reloadPull(n) {
   } catch {
     fresh = undefined;
   }
-  if (!fresh || !data.pulls) return load();
-  data.pulls = data.pulls.map((p) => (p.number === n ? fresh : p));
+  if (!fresh || !data.pulls.open) return load();
+  const swap = (list) => list.map((p) => (p.number === n ? fresh : p));
+  data.pulls.open = swap(data.pulls.open).filter((p) => p.state === "open");
+  data.pulls.closed = swap(data.pulls.closed);
+  if (fresh.state === "open" && !data.pulls.open.some((p) => p.number === n)) data.pulls.open.push(fresh);
+  if (fresh.state !== "open" && !data.pulls.closed.some((p) => p.number === n)) data.pulls.closed.unshift(fresh);
   render();
   highlight(n);
 }
@@ -360,24 +379,45 @@ function row(item, kind) {
   return li;
 }
 
-const data = { pulls: null, issues: null };
+const fresh = () => ({ open: null, closed: [], closedPage: 0, closedDone: false, extra: [] });
+const data = { pulls: fresh(), issues: fresh() };
 let tab = "pulls";
 
 function render() {
   const list = $("#list");
-  const items = data[tab];
-  if (!items) return;
+  const d = data[tab];
+  if (!d.open) return;
   const byUpdated = (a, b) => new Date(b.updated_at) - new Date(a.updated_at);
-  const open = items.filter((i) => i.state === "open").sort(byUpdated);
-  const closed = items.filter((i) => i.state !== "open").sort(byUpdated);
+  const open = [...d.open].sort(byUpdated);
+  const seen = new Set([...d.open, ...d.closed].map((i) => i.number));
+  const closed = [...d.closed, ...d.extra.filter((i) => !seen.has(i.number) && i.state !== "open")];
   const rows = [];
   if (open.length) rows.push(el("li", { className: "divider", textContent: `${open.length} open` }), ...open.map((i) => row(i, tab)));
-  if (closed.length) rows.push(el("li", { className: "divider", textContent: `${closed.length} ${tab === "pulls" ? "merged or closed" : "closed"}` }), ...closed.map((i) => row(i, tab)));
+  if (closed.length || !d.closedDone) {
+    const label = tab === "pulls" ? "merged or closed" : "closed";
+    rows.push(el("li", { className: "divider", textContent: d.closedDone ? `${closed.length} ${label}` : `Recently ${label}` }), ...closed.map((i) => row(i, tab)));
+  }
   list.replaceChildren(...rows);
-  $("#status").textContent = items.length ? "" : `No ${tab === "pulls" ? "pull requests" : "issues"} yet.`;
+  $("#more").hidden = d.closedDone;
+  $("#status").textContent = open.length || closed.length || !d.closedDone ? "" : `No ${tab === "pulls" ? "pull requests" : "issues"} yet.`;
   if (DEEP && !deepDone && tab === "pulls") {
     deepDone = true;
-    if (!highlight(DEEP)) toast(`#${DEEP} isn't among the recent pull requests.`);
+    showDeep();
+  }
+  watchMore();
+}
+
+// The deep-linked pull request: read on its own when it isn't among the loaded ones.
+async function showDeep() {
+  if (highlight(DEEP)) return;
+  try {
+    const pr = await app.api.call(ROUTE, undefined, { path: `pulls/${DEEP}` });
+    if (pr.state === "open") data.pulls.open.push(pr);
+    else data.pulls.extra.push(pr);
+    render();
+    highlight(DEEP);
+  } catch {
+    toast(`Couldn't find #${DEEP}.`);
   }
 }
 
@@ -386,8 +426,48 @@ function setTab(next) {
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
   render();
   window.scrollTo(0, 0);
+  if (!data[tab].open) load();
 }
 for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", () => setTab(b.dataset.tab));
+
+function showError(e) {
+  const status = $("#status");
+  status.classList.add("error");
+  status.textContent =
+    e instanceof RateLimited
+      ? `GitHub's hourly request limit is used up${e.reset ? `; try again after ${e.reset.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}.`
+      : `Couldn't load from GitHub: ${e.message}`;
+}
+
+// The next page of closed items, when the end of the list comes into view.
+let paging = false;
+async function more() {
+  const d = data[tab];
+  if (paging || loading || !d.open || d.closedDone) return;
+  paging = true;
+  const kind = tab;
+  $("#more").textContent = "Loading…";
+  try {
+    await fetchClosed(kind);
+    if (kind === tab) render();
+  } catch (e) {
+    showError(e);
+  } finally {
+    paging = false;
+    $("#more").textContent = "Load more";
+  }
+}
+$("#more").addEventListener("click", more);
+const observer = "IntersectionObserver" in window ? new IntersectionObserver((entries) => {
+  if (entries.some((e) => e.isIntersecting)) more();
+}, { rootMargin: "400px" }) : undefined;
+// Re-observed after each render, so a page that added nothing visible (the Issues tab skips pull
+// requests) still leads to the next one.
+function watchMore() {
+  if (!observer) return;
+  observer.disconnect();
+  if (!data[tab].closedDone) observer.observe($("#more"));
+}
 
 let loading = false;
 async function load() {
@@ -401,22 +481,24 @@ async function load() {
   }
   loading = true;
   status.classList.remove("error");
-  if (!data[tab]) status.textContent = "Loading…";
+  const kind = tab;
+  if (!data[kind].open) status.textContent = "Loading…";
   $("#refresh").classList.add("spin");
   try {
-    const [pulls, issues] = await Promise.all([fetchAll("pulls"), fetchAll("issues")]);
-    data.pulls = pulls;
-    data.issues = issues.filter((i) => !i.pull_request);
-    $("#count-pulls").textContent = String(data.pulls.filter((i) => i.state === "open").length);
-    $("#count-issues").textContent = String(data.issues.filter((i) => i.state === "open").length);
+    // Both tabs' open items (for the counts), then the shown tab's first page of closed ones.
+    const [pulls, issues] = await Promise.all([fetchOpen("pulls"), fetchOpen("issues")]);
+    const next = { pulls: fresh(), issues: fresh() };
+    next.pulls.open = pulls;
+    next.issues.open = issues;
+    next.pulls.extra = data.pulls.extra;
+    Object.assign(data, next);
+    $("#count-pulls").textContent = String(pulls.length);
+    $("#count-issues").textContent = String(issues.length);
+    await fetchClosed(kind);
     render();
   } catch (e) {
-    status.classList.add("error");
-    status.textContent =
-      e instanceof RateLimited
-        ? `GitHub's hourly request limit is used up${e.reset ? `; try again after ${e.reset.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}.`
-        : `Couldn't load from GitHub: ${e.message}`;
-    if (data[tab]) render();
+    showError(e);
+    if (data[tab].open) render();
   } finally {
     loading = false;
     $("#refresh").classList.remove("spin");
