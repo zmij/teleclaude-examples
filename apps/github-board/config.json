@@ -1,1 +1,1 @@
-{"repo": "owner/repo", "pages": 3, "route": "github", "signIn": "gh-user"}
+{"repo": "owner/repo", "pageSize": 30, "route": "github", "signIn": "gh-user"}

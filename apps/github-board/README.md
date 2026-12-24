@@ -15,7 +15,8 @@ GitHub. People who sign in to GitHub as themselves can approve open pull request
     when someone approves through the board.
   - `csp.img`: GitHub's avatar host, for the authors' and the signed-in person's avatars.
 - `config.json`: what the page reads at start: `repo` (the same repository as the routes),
-  `pages` (how many pages of 100 to load per tab, 1-5), `route` and `signIn` (the routes' names).
+  `pageSize` (closed items per page, 1-100, default 30: open ones load in full, closed ones a
+  page at a time as the list scrolls), `route` and `signIn` (the routes' names).
 - `index.html`, `app.js`, `style.css`: the page. `app.js` loads the SDK from `../_tc/sdk/`, which
   is right for a permanent app mounted one level below the listener's `base-path` (such as
   `/board/`); for another mount, change that path.
