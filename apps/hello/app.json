@@ -2,5 +2,7 @@
   "id": "hello",
   "title": "Hello, Mini App",
   "files": ["index.html", "app.js", "style.css"],
-  "storage": { "visits": { "scope": "user" } }
+  "routes": {
+    "visit": { "handler": { "type": "code", "run": "server/visit.mjs" } }
+  }
 }
