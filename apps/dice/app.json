@@ -4,9 +4,6 @@
   "files": ["index.html", "app.js", "style.css"],
   "routes": {
     "rolls": { "method": "GET", "handler": { "type": "code", "run": "server/dice.mjs" } },
-    "roll": {
-      "handler": { "type": "code", "run": "server/dice.mjs" },
-      "limits": { "rate": "30/min" }
-    }
+    "roll": { "handler": { "type": "code", "run": "server/dice.mjs" } }
   }
 }

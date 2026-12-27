@@ -9,8 +9,7 @@ rolls in the app's own database and pushes each new one to open pages.
 
 - `app.json`: two routes, both answered by `server/dice.mjs` (`"type": "code"`):
   - `rolls` (`GET`): the log;
-  - `roll` (`POST {value}`): records a roll; `"rate": "30/min"` per person, up from code routes'
-    default of 10.
+  - `roll` (`POST {value}`): records a roll.
 
   Both are open to whoever may open the app (a route's default `access`).
 - `server/dice.mjs`: the server code, published with the app but never served to pages:
