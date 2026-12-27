@@ -14,8 +14,9 @@ try {
   $("#who").textContent =
     `Signed in as ${app.user.id} (${app.user.access}), ` +
     `via ${app.telegram ? "Telegram launch data" : "an entry link"}.`;
-  // "visits" is a per-person namespace: each person counts their own.
-  $("#count").textContent = String(await app.storage.incr("visits", "count"));
+  // The "visit" route's server code counts each person's own visits (server/visit.mjs).
+  const { count } = await app.api.call("visit", {}); // a body makes it a POST
+  $("#count").textContent = String(count);
 } catch (error) {
   $("#who").textContent = `Sign-in failed: ${error.code ?? error.message}`;
 }

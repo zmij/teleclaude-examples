@@ -2,7 +2,11 @@
   "id": "dice",
   "title": "Group Dice",
   "files": ["index.html", "app.js", "style.css"],
-  "storage": {
-    "rolls": { "scope": "app", "read": "access", "write": "access", "notify": true, "max-value": "64KiB" }
+  "routes": {
+    "rolls": { "method": "GET", "handler": { "type": "code", "run": "server/dice.mjs" } },
+    "roll": {
+      "handler": { "type": "code", "run": "server/dice.mjs" },
+      "limits": { "rate": "30/min" }
+    }
   }
 }

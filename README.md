@@ -8,8 +8,8 @@ publishes, and bot commands built on them.
 - `apps/<id>/`: one Mini App per folder. It holds an `app.json` manifest (optional) next to its
   files. A session publishes it with `app_publish`; a permanent app is declared in the bot's
   config with `dir:` pointing at the folder. Each has a README.
-  - [`apps/hello/`](apps/hello/): who signed in and how, and a per-person visit counter: the smallest end-to-end check.
-  - [`apps/dice/`](apps/dice/): a group's shared dice log, with storage events updating every open page.
+  - [`apps/hello/`](apps/hello/): who signed in and how, and a per-person visit counter in a code route: the smallest end-to-end check.
+  - [`apps/dice/`](apps/dice/): a group's shared dice log kept by the app's server code, with live events updating every open page.
   - [`apps/github-board/`](apps/github-board/): a repository's pull requests and issues through a github route, with GitHub sign-in and Approve.
 - `commands/`: examples of bot commands that open apps or call their routes.
   - [`commands/cat/`](commands/cat/): `/cat`, a sticker pack of openly licensed cats: a code command for the command SDK.
@@ -18,7 +18,7 @@ publishes, and bot commands built on them.
 - `scripts/check.mjs`: the checks CI runs (manifests parse and use valid ids), next to `node --test`.
 
 See [docs/apps.md](https://github.com/zmij/teleclaude/blob/master/docs/apps.md) for the
-manifest, storage, routes and the client library.
+manifest, server code and the app's own data, routes and the client library.
 
 ## Using an example
 
